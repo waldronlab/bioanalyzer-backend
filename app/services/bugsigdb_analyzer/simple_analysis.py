@@ -8,6 +8,7 @@ import time
 from typing import Any, Dict, Optional
 
 import app.services.bugsigdb_analyzer as _pkg
+from app.services.data_retrieval import is_review_publication
 from app.utils.credential_masking import mask_exception_message
 from app.utils.config import ANALYSIS_TIMEOUT, CACHE_VALIDITY_HOURS, INCLUDE_INDEX_TERMS
 
@@ -191,6 +192,7 @@ async def analyze_paper_simple(
         abstract = texts.get("abstract", "")
         full_text = texts.get("full_text", "")
         year = extract_year(texts.get("publication_date", ""))
+        publication_types = list(texts.get("publication_types") or [])
 
         analysis_text = build_analysis_text(
             title,
@@ -259,6 +261,11 @@ async def analyze_paper_simple(
             "has_differential_abundance": has_diff_abund,
             "differential_abundance_confidence": diff_abund_conf,
             "in_bugsigdb": _pkg.is_in_bugsigdb(pmid),
+            # PubMed publication types; is_review marks reviews and
+            # meta-analyses, which can report differential abundance from
+            # other studies. Kept separate from has_differential_abundance.
+            "publication_types": publication_types,
+            "is_review": is_review_publication(publication_types),
             "fields": field_results,
             "curation_summary": _build_curation_summary(field_results),
             "processing_time": processing_time,

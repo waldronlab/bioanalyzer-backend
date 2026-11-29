@@ -1,12 +1,12 @@
 """Guard against benchmark-answer leakage into the extraction prompt.
 
-The Condition benchmark (pmids.ground_truth.json and the fresh held-out set
-under benchmark_results/testset-fresh-20261113/) is only an honest measure if
+The Condition benchmark (the two test sets in scripts/eval/data/) is only an honest measure if
 the prompt does not hand the model the answers. An earlier prompt listed
 "diet", "high fat diet", "delivery method", "colorectal cancer",
 "Parkinson's disease" and others as examples - all of them curated labels in
-the test sets. These tests fail if any example term in EXTRACTION_PROMPT or
-ESSENTIAL_FIELDS matches (or is a near-variant of) a test-set Condition label.
+the test sets. These tests fail if any example term in EXTRACTION_PROMPT,
+ESSENTIAL_FIELDS or the fast screening prompt (app/services/fast_screen.py)
+matches (or is a near-variant of) a test-set Condition label.
 
 They load the ground-truth files when present and skip otherwise (the
 benchmark files are not part of every checkout). Do not "fix" a failure by
@@ -21,10 +21,18 @@ from typing import List, Set
 import pytest
 
 from app.services.bugsigdb_analyzer.constants import ESSENTIAL_FIELDS, EXTRACTION_PROMPT
+from app.normalization.coarse_levels import BODY_REGIONS, CONDITION_CATEGORIES
+from app.services.fast_screen import FAST_SCREEN_PROMPT_TEMPLATE
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _GROUND_TRUTH_FILES = (
     _REPO_ROOT / "pmids.ground_truth.json",
+    _REPO_ROOT / "scripts" / "eval" / "data" / "testset_original.ground_truth.json",
+    _REPO_ROOT
+    / "scripts"
+    / "eval"
+    / "data"
+    / "testset_fresh_20261113.ground_truth.json",
     _REPO_ROOT
     / "benchmark_results"
     / "testset-fresh-20261113"
@@ -124,7 +132,17 @@ def test_labels() -> Set[str]:
 
 
 def _prompt_texts() -> List[str]:
-    return [EXTRACTION_PROMPT, *ESSENTIAL_FIELDS.values()]
+    # The REGIONS/CATEGORIES descriptions from app/normalization/coarse_levels.py
+    # are filled into the fast prompt, so their examples are checked too. The
+    # region/category key names themselves are the fixed vocabulary the model
+    # classifies into (e.g. "diet"), not example answers, so they are left out.
+    return [
+        EXTRACTION_PROMPT,
+        *ESSENTIAL_FIELDS.values(),
+        FAST_SCREEN_PROMPT_TEMPLATE,
+        *BODY_REGIONS.values(),
+        *CONDITION_CATEGORIES.values(),
+    ]
 
 
 def _quoted_examples() -> List[str]:

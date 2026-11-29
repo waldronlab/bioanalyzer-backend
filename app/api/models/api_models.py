@@ -130,6 +130,11 @@ class PaperAnalysisResult(BaseModel):
     # silently dropped it from every /api/v2 response via response-model
     # filtering even though it was computed correctly upstream).
     in_bugsigdb: bool = False
+    # PubMed publication types and whether any is a review type
+    # (app.services.data_retrieval.REVIEW_PUBLICATION_TYPES). None when the
+    # result predates these keys (e.g. a result served from the cache).
+    publication_types: Optional[List[str]] = None
+    is_review: Optional[bool] = None
 
 
 # RAG-specific models for v2 API

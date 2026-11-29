@@ -643,6 +643,192 @@ class BioAnalyzerCLI:
             print(content)
 
     # ------------------------------------------------------------------
+    # Fast abstract screening (app/services/fast_screen.py)
+    # ------------------------------------------------------------------
+
+    # Environment the screening container needs besides REQUIRED_ENV and
+    # OPTIONAL_ENV (which _collect_env_flags already forwards).
+    SCREEN_ENV = [
+        "LLM_PROVIDER",
+        "LLM_MODEL",
+        "DEFAULT_MODEL",
+        "LLM_TEMPERATURE",
+        "LLM_SEED",
+        "GEMINI_TIMEOUT",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "OLLAMA_BASE_URL",
+    ]
+
+    @staticmethod
+    def _screen_deps_available() -> bool:
+        try:
+            import defusedxml  # noqa: F401
+            import litellm  # noqa: F401
+        except ImportError:
+            return False
+        return True
+
+    def screen_papers(self, args: argparse.Namespace) -> bool:
+        """Run `screen` here when the app's dependencies are installed (inside
+        the Docker image, or a full local install); otherwise re-run the same
+        command inside the bioanalyzer-package image, as `run table` does."""
+        if not args.query and not args.pmids_file:
+            print("❌ Give --query or --pmids-file.")
+            return False
+        if args.query and args.pmids_file:
+            print("❌ Give either --query or --pmids-file, not both.")
+            return False
+        if self._screen_deps_available():
+            return self._screen_in_process(args)
+        return self._screen_in_docker(args)
+
+    def _screen_in_docker(self, args: argparse.Namespace) -> bool:
+        if not self.check_docker() or not self.check_image():
+            print("❌ screen needs the app dependencies or the Docker image.")
+            print("   Run: BioAnalyzer build")
+            return False
+        mounts: dict[str, str] = {}
+
+        def host_path(path: str | None, *, output: bool) -> str | None:
+            if not path:
+                return None
+            resolved = Path(path).expanduser().resolve()
+            if output:
+                resolved.parent.mkdir(parents=True, exist_ok=True)
+            mounts[str(resolved.parent)] = str(resolved.parent)
+            return str(resolved)
+
+        inner = ["python", "scripts/cli.py", "screen"]
+        if args.query:
+            inner += ["--query", args.query]
+        if args.pmids_file:
+            inner += ["--pmids-file", host_path(args.pmids_file, output=False)]
+        for flag, value in (
+            ("--sample", args.sample),
+            ("--seed", args.seed),
+            ("--max", args.max),
+            ("--concurrency", args.concurrency),
+            ("--reasoning-effort", args.reasoning_effort),
+            ("--output", host_path(args.output, output=True)),
+            ("--jsonl", host_path(args.jsonl, output=True)),
+        ):
+            if value is not None:
+                inner += [flag, str(value)]
+        env_flags = self._collect_env_flags()
+        for key in self.SCREEN_ENV:
+            val = os.environ.get(key)
+            if val:
+                env_flags += ["-e", f"{key}={val}"]
+        cmd = [
+            "docker",
+            "run",
+            "--rm",
+            "--user",
+            f"{os.getuid()}:{os.getgid()}",
+            "-e",
+            "HOME=/tmp",
+            "-e",
+            "PYTHONPATH=/app",
+            "-v",
+            f"{project_root}:/app",
+            *[x for src, dst in mounts.items() for x in ("-v", f"{src}:{dst}")],
+            "-w",
+            "/app",
+            *env_flags,
+            self.image_name,
+            *inner,
+        ]
+        print("🐳 Running screen in the bioanalyzer-package image...", flush=True)
+        return subprocess.run(cmd, cwd=project_root).returncode == 0
+
+    def _screen_in_process(self, args: argparse.Namespace) -> bool:
+        # Same .env the Docker runs get (--env-file), without overriding
+        # anything already set in the environment.
+        for key, val in self._env_file_values().items():
+            os.environ.setdefault(key, val)
+
+        import asyncio
+
+        from app.services import fast_screen as fs
+        from app.utils.credential_masking import mask_exception_message
+
+        # Defaults live in fast_screen (not argparse) so the host side, which
+        # may not be able to import it, forwards only what the user gave.
+        if args.seed is None:
+            args.seed = fs.DEFAULT_SEED
+        if args.concurrency is None:
+            args.concurrency = fs.DEFAULT_CONCURRENCY
+
+        client = fs.EUtilsClient.from_env()
+        try:
+            if args.query:
+                pmids, hits = fs.search_pmids(
+                    args.query,
+                    client=client,
+                    sample=args.sample,
+                    seed=args.seed,
+                    max_n=args.max,
+                )
+                print(f"🔍 PubMed: {hits} hit(s); screening {len(pmids)}")
+            else:
+                loaded = self.load_pmids_from_file(args.pmids_file)
+                pmids = fs.select_pmids(
+                    loaded, sample=args.sample, seed=args.seed, max_n=args.max
+                )
+                print(
+                    f"📁 {len(loaded)} PMID(s) in {args.pmids_file}; "
+                    f"screening {len(pmids)}"
+                )
+        except Exception as e:
+            print(f"❌ Could not get PMIDs: {mask_exception_message(e)}")
+            return False
+        if not pmids:
+            print("❌ No PMIDs to screen.")
+            return False
+
+        total = len(pmids)
+        done = [0]
+
+        def progress(result: dict) -> None:
+            done[0] += 1
+            mark = "✅" if result.get("status") == fs.STATUS_OK else "❌"
+            if result.get("status") != fs.STATUS_OK or done[0] % 25 == 0:
+                print(
+                    f"[{done[0]}/{total}] {mark} PMID {result['pmid']}"
+                    + (f": {result['error']}" if result.get("error") else ""),
+                    flush=True,
+                )
+
+        with fs.ResultWriter(args.output, args.jsonl) as writer:
+
+            def on_result(result: dict) -> None:
+                writer.write(result)
+                progress(result)
+
+            results = asyncio.run(
+                fs.screen_pmids(
+                    pmids,
+                    client=client,
+                    concurrency=args.concurrency,
+                    reasoning_effort=(
+                        None
+                        if args.reasoning_effort == "default"
+                        else args.reasoning_effort
+                    ),
+                    on_result=on_result,
+                )
+            )
+        if not args.output:
+            print(fs.render_csv(results), end="")
+        else:
+            print(f"💾 CSV: {args.output}")
+        if args.jsonl:
+            print(f"💾 JSONL: {args.jsonl}")
+        print("📊 " + json.dumps(fs.summarize(results)))
+        return True
+
+    # ------------------------------------------------------------------
     # URL analysis
     # ------------------------------------------------------------------
 
@@ -1043,6 +1229,8 @@ class BioAnalyzerCLI:
   curate <women|masld|colorectal> [-n N] [--format txt|json|csv] [-o FILE]
   analyze <pmid|pmids>  [--file F] [--format table|json|csv|detailed_csv|xml] [-o FILE]
   analyze-url <url>     [--file F] [--format table|json] [-o FILE]
+  screen (--query Q | --pmids-file F) [--sample N] [--seed S] [--max N]
+         [--concurrency N] [-o CSV] [--jsonl FILE]
   retrieve <pmid|pmids> [--file F] [--format table|json|csv] [-o FILE] [--save]
   qa [question]         [--interactive]
   fields
@@ -1061,6 +1249,7 @@ class BioAnalyzerCLI:
   BioAnalyzer analyze 12345678
   BioAnalyzer analyze --file PMID.xls --format csv -o results.csv
   BioAnalyzer analyze-url https://example.com/study
+  BioAnalyzer screen --query "microbiome" --sample 300 -o s.csv --jsonl s.jsonl
   BioAnalyzer retrieve 12345678,87654321 --save
   BioAnalyzer qa "What is 16S sequencing?"
   BioAnalyzer settings preset balanced --save
@@ -1123,6 +1312,50 @@ def _build_parser() -> argparse.ArgumentParser:
         "--refresh", action="store_true", help="Bypass cache and recompute analysis"
     )
     an.add_argument("--verbose", "-v", action="store_true")
+    sc = sub.add_parser(
+        "screen",
+        help="Fast abstract screening: one LLM call per PubMed abstract",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=(
+            "Screen PubMed records from their abstracts alone: a likely-signature "
+            "flag (differential\nabundance reported, and not a review), host "
+            "species, body regions and condition\ncategories, plus the raw tags. "
+            "One LLM call per abstract, no ontology lookups.\n\n"
+            "Examples:\n"
+            '  BioAnalyzer screen --query "meconium AND microbiome" --max 50 '
+            "-o screen.csv --jsonl screen.jsonl\n"
+            '  BioAnalyzer screen --query "microbiome" --sample 300 --seed 7 '
+            "-o sample.csv --jsonl sample.jsonl\n"
+            "  BioAnalyzer screen --pmids-file pmids.txt -o screen.csv "
+            "--jsonl screen.jsonl\n\n"
+            "--sample draws from all hits (searches over 9,999 hits are split "
+            "by publication date),\nreproducibly for a given --seed and result "
+            "set; --max then caps the count (without\n--sample: the most recent "
+            "records). Runs in the Docker image when the app's\ndependencies "
+            "are not installed locally."
+        ),
+    )
+    sc.add_argument("--query", "-q", help="PubMed search term")
+    sc.add_argument("--pmids-file", "-f", help="File of PMIDs (txt/csv/xls[x])")
+    sc.add_argument("--sample", type=int, help="Random sample of N PMIDs")
+    sc.add_argument(
+        "--seed", type=int, default=None, help="Seed for --sample (default fixed)"
+    )
+    sc.add_argument("--max", type=int, help="Screen at most N PMIDs")
+    sc.add_argument(
+        "--concurrency", type=int, default=None, help="Parallel LLM calls (default 8)"
+    )
+    sc.add_argument(
+        "--reasoning-effort",
+        choices=["disable", "low", "medium", "high", "default"],
+        default="disable",
+        help="Thinking budget for reasoning models (default: disable; on 200 "
+        "benchmark and 374 screened papers thinking gave the same results at "
+        "~5x the time and tokens with Gemini 2.5 Flash; 'default' leaves it to "
+        "the provider)",
+    )
+    sc.add_argument("--output", "-o", help="CSV for the searchable table")
+    sc.add_argument("--jsonl", help="JSONL with the full per-paper record")
     au = sub.add_parser("analyze-url")
     au.add_argument("urls", nargs="*")
     au.add_argument("--file", "-f")
@@ -1261,6 +1494,9 @@ def main() -> None:
             )
             return
         cli.analyze_papers(pmids, args.format, args.output, args.refresh)
+    elif cmd == "screen":
+        if not cli.screen_papers(args):
+            sys.exit(1)
     elif cmd == "analyze-url":
         cli.handle_url_analysis(
             args.urls,
