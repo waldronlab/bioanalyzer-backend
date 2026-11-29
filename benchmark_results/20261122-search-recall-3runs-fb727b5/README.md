@@ -16,7 +16,7 @@ papers). All 600 analyses completed (0 missing).
 
 Results: summary_3runs.md (mean and min-max); per-run folders hold
 summary.md/csv and misses.csv. The per-run results.json files are not in the
-repository (raw outputs are available on request and will be archived on
-Zenodo).
+repository; they are archived on Zenodo:
+https://doi.org/10.5281/zenodo.24651448
 
 Reproduce: `scripts/run_repeats.sh <out_dir>` from the repo root.

@@ -35,4 +35,4 @@ $B/run_fast.sh $OUT broad300 --query '(microbiome OR microbiota) AND 2024[pdat] 
 $B/run_fast.sh $OUT meconium --query 'meconium AND ((birth mode) OR (delivery mode)) AND (microbiome OR microbiota)'
 ```
 
-LLM output varies slightly between runs. The raw per-paper outputs (JSONL and results.json) are not in the repository (about 0.9 MB compressed); they are available on request and will be archived on Zenodo.
+LLM output varies slightly between runs. The raw per-paper outputs (JSONL and results.json) are not in the repository (about 0.9 MB compressed); they are archived on Zenodo, together with the results.json files of the 20261122 and 20261125 runs: https://doi.org/10.5281/zenodo.24651448
