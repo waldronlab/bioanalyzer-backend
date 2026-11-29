@@ -208,9 +208,11 @@ def test_body_site_normalization_variants():
     assert t.ontology_id == "UBERON:0001988"
     assert t.status == "PRESENT"
 
+    # "gut" names the digestive tract (UBERON:0001555), not feces: the
+    # reviewer asked for the "gut" -> feces specimen lookup to go (#147).
     t = normalize_body_site("gut microbiome")
-    assert t.label == "feces"
-    assert t.ontology_id == "UBERON:0001988"
+    assert t.label == "digestive tract"
+    assert t.ontology_id == "UBERON:0001555"
 
     t = normalize_body_site("salivary swab")
     assert t.label == "saliva"
@@ -241,7 +243,8 @@ def test_body_site_normalization_blood_plasma_specificity():
 
 def test_body_site_precise_anatomical_terms_outrank_specimen_type_alias():
     """Real bug found in a 2026-08 independent BugSigDB evaluation:
-    "intestine"/"oral" are kept as specimen-type aliases (-> feces/saliva)
+    "intestine" is kept as a specimen-type alias (-> feces; "oral" -> saliva
+    was one too until #147)
     for casual paper text ("gut microbiome" usually means a fecal sample),
     but a precise anatomical term like "Small intestine"/"Oral cavity" is a
     real, different UBERON concept - BugSigDB's own curation confirmed
@@ -259,10 +262,13 @@ def test_body_site_precise_anatomical_terms_outrank_specimen_type_alias():
         assert t.label == expected_label
         assert t.ontology_id == expected_id
 
-    # The original casual-text behavior must be completely unaffected.
+    # Casual specimen text: "intestinal" still means stool; "gut" and
+    # "oral" now name their own sites (digestive tract / oral cavity), no
+    # longer feces / saliva (#147 review: those lookups hid dental plaque
+    # and gut-tissue studies behind specimen terms).
     assert normalize_body_site("intestinal samples").label == "feces"
-    assert normalize_body_site("gut microbiome").label == "feces"
-    assert normalize_body_site("oral swab").label == "saliva"
+    assert normalize_body_site("gut microbiome").label == "digestive tract"
+    assert normalize_body_site("oral swab").label == "oral cavity"
 
 
 def test_body_site_tissue_phrasings_are_not_swallowed_by_the_specimen_alias():
@@ -280,7 +286,7 @@ def test_body_site_tissue_phrasings_are_not_swallowed_by_the_specimen_alias():
 
     # The specimen alias itself must be completely unaffected.
     assert normalize_body_site("intestinal samples").label == "feces"
-    assert normalize_body_site("gut microbiome").label == "feces"
+    assert normalize_body_site("gut microbiome").label == "digestive tract"
 
 
 @requires_real_ontology_store
@@ -322,15 +328,13 @@ def test_body_site_local_store_override_catches_phrasings_beyond_the_static_dict
         # wrong one.
         assert t.mapping_confidence < 1.0, text
 
-    # "Mouth" alone is genuinely ambiguous in real UBERON data (a real,
-    # separate "oral opening" term exists) - that honest ambiguity must
-    # surface as PARTIALLY_PRESENT with a candidate, not silently pick
-    # either one, and specifically must not still be "saliva".
+    # "Mouth" now has its own static key (UBERON:0000165, BugSigDB's
+    # "Mouth", 117 uses vs 6 for "Oral opening"), so it is a clean match;
+    # it must not be "saliva".
     mouth = normalize_body_site("Mouth")
     assert mouth.label == "mouth"
     assert mouth.ontology_id == "UBERON:0000165"
-    assert mouth.status == "PARTIALLY_PRESENT"
-    assert mouth.candidates
+    assert mouth.status == "PRESENT"
 
     # Casual specimen-collection phrasing has no matching full-text UBERON
     # term (confirmed against the real local store) and must keep using
@@ -345,18 +349,16 @@ def test_body_site_local_store_override_catches_phrasings_beyond_the_static_dict
         t = normalize_body_site(text)
         assert t.mapping_confidence == 1.0, text
 
-    # Weak/ambiguous local evidence (below the override's confidence
-    # ceiling) must not override the existing default either - "gut" alone
-    # only weakly matches "digestive tract" (0.56) in the local store,
-    # nowhere near confident enough to prefer over "feces".
-    assert normalize_body_site("gut").label == "feces"
+    # "gut" alone is a clean static match to the digestive tract (its
+    # exact UBERON synonym), no longer feces.
+    assert normalize_body_site("gut").label == "digestive tract"
     assert normalize_body_site("gut").mapping_confidence == 1.0
 
-    # Bare alias words with literally no local-store match of their own
-    # ("oral", "dental" alone aren't UBERON labels) must be completely
-    # unaffected.
-    assert normalize_body_site("oral").label == "saliva"
-    assert normalize_body_site("dental").label == "saliva"
+    # Bare "oral" names the oral cavity; "dental" alone has no key and no
+    # UBERON label, so it is kept as free text (its region is still
+    # "mouth" via app.normalization.region_category) - never saliva.
+    assert normalize_body_site("oral").label == "oral cavity"
+    assert normalize_body_site("dental").label != "saliva"
 
 
 @requires_real_ontology_store

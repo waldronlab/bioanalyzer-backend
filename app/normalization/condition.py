@@ -13,6 +13,7 @@ from app.normalization.local_lookup import _get_backend as local_lookup_backend
 from app.normalization.grounding.backend import SCOPE_EXACT
 from app.normalization.local_lookup import local_lookup
 from app.normalization.ols import ols_search
+from app.normalization.text import normalize_lookup_text
 from app.utils.credential_masking import mask_exception_message
 from app.normalization.types import (
     LookupMatcher,
@@ -195,6 +196,19 @@ def _progressive_queries(query: str, max_extra: int = 2):
             if candidate not in yielded:
                 yielded.add(candidate)
                 yield candidate
+
+
+def _with_singular_forms(queries):
+    """Each query, followed by its plural-folded form when that differs
+    ("colorectal polyps" -> "colorectal polyp"). Only used for the offline
+    local-store lookup: the static keyword dict is matched on the original
+    wording, so "antibiotics" does not newly land on the ID-less
+    "antibiotic exposure" entry."""
+    for query in queries:
+        yield query
+        folded = normalize_lookup_text(query)
+        if folded and folded != query.strip().lower():
+            yield folded
 
 
 # First words of a MeSH-style inverted-heading qualifier ("Diabetes Mellitus,
@@ -470,7 +484,7 @@ def _ground_condition(raw_text: str) -> NormalizedTerm:
 
     clean_term = _extract_clean_disease_name(normalize_spelling(raw_text))
     query = clean_term or raw_text.strip()
-    for candidate in _progressive_queries(query):
+    for candidate in _with_singular_forms(_progressive_queries(query)):
         local_hit = local_lookup(candidate, ("efo", "mondo"))
         if local_hit:
             return local_hit
@@ -625,6 +639,12 @@ def normalize_condition(raw_text: str) -> NormalizedTerm:
     if exact is None:
         exact = vocab.match_label(
             _extract_clean_disease_name(normalize_spelling(raw_text))
+        )
+    if exact is None:
+        exact = vocab.match_label(
+            _extract_clean_disease_name(
+                normalize_spelling(normalize_lookup_text(raw_text))
+            )
         )
     if (
         exact is not None

@@ -16,6 +16,7 @@ from app.normalization.body_site import normalize_body_site
 from app.normalization.condition import normalize_condition
 from app.normalization.grounding import TIER_AUTO, TIER_REVIEW, tier_for
 from app.normalization.host_species import normalize_host_species
+from app.normalization.region_category import body_region, condition_category
 from app.normalization.sample_size import normalize_sample_size
 from app.normalization.sequencing_type import normalize_sequencing_type
 from app.normalization.types import NormalizedTerm
@@ -276,7 +277,7 @@ def _split_multi_value(raw: Any) -> List[str]:
     return out
 
 
-def _append_tag(tags: List[Dict[str, str]], label: Any, ontology_id: Any) -> None:
+def _append_tag(tags: List[Dict[str, Any]], label: Any, ontology_id: Any) -> None:
     """Add a tag unless empty or a duplicate (by ID, else by lowercased label)."""
     label = _clean_str(label)
     oid = _clean_str(ontology_id)
@@ -295,9 +296,36 @@ def _append_tag(tags: List[Dict[str, str]], label: Any, ontology_id: Any) -> Non
     tags.append({"label": label, "ontology_id": oid})
 
 
+# Coarse search level attached to each tag, per field: body-site tags get
+# "region", condition tags get "category" (None when the tag maps to none).
+_COARSE_LEVELS = {
+    "body_site": ("region", body_region),
+    "condition": ("category", condition_category),
+}
+
+
+def _add_coarse_levels(tags: List[Dict[str, Any]], field_key: str) -> None:
+    """Set tag["region"] / tag["category"] in place (body_site / condition
+    tags only; other fields are left as they are). Offline table lookup and
+    keyword rules - see app.normalization.region_category."""
+    level = _COARSE_LEVELS.get(field_key)
+    if level is None:
+        return
+    key, mapper = level
+    for tag in tags:
+        try:
+            tag[key] = mapper(tag.get("label") or "", tag.get("ontology_id") or "")
+        except Exception as e:
+            logger.warning("Coarse-level mapping failed: %s", mask_exception_message(e))
+            tag[key] = None
+
+
 def _tag_key(label: Any, ontology_id: Any) -> str:
     oid = _clean_str(ontology_id)
     return oid.casefold() if oid else "label:" + _clean_str(label).casefold()
+
+
+_FAILED = object()  # sentinel: the normalizer raised for this piece
 
 
 def _build_search_tags(
@@ -310,13 +338,15 @@ def _build_search_tags(
     """(tags, secondary_keys): the primary (value/ontology_id) first, then
     *primary_extra* (the primary's pre-snap grounded term, a (label, id) pair),
     then each piece normalized with *normalizer* (followed by that term's own
-    `pre_snap`, if any). Never raises; a failing piece is
-    logged and skipped. No LLM call is made (the normalizers use local vocab,
-    OLS and embeddings only). A piece equal to *raw_input* (the text the
-    primary was normalized from) is not normalized again. Secondary terms
-    with no ontology ID and ABSENT status, or mapping confidence below 0.5,
-    are skipped. secondary_keys holds the tag keys that secondary pieces
-    produced themselves (used to keep a tag the primary alone didn't earn)."""
+    `pre_snap`, if any). Never raises. No LLM call is made (the normalizers
+    use local vocab, OLS and embeddings only). A piece equal to *raw_input*
+    (the text the primary was normalized from) is not normalized again.
+    ABSENT secondary terms (empty / "not reported") are skipped. A piece
+    whose normalization fails, or whose ontology mapping is below 0.5
+    confidence, is kept as a free-text tag (the piece itself, no ID) rather
+    than dropped, so a text search still finds it. secondary_keys holds the
+    tag keys that secondary pieces produced themselves (used to keep a tag
+    the primary alone didn't earn)."""
     tags: List[Dict[str, str]] = []
     has_primary = primary.get("status") != "ABSENT"
     if has_primary:
@@ -341,14 +371,17 @@ def _build_search_tags(
             logger.warning(
                 "Search-tag normalization failed: %s", mask_exception_message(e)
             )
+            term = _FAILED
+        if term is not _FAILED and not isinstance(term, NormalizedTerm):
             continue
-        if not isinstance(term, NormalizedTerm):
+        if term is not _FAILED and term.status == "ABSENT":
             continue
-        if not term.ontology_id and term.status == "ABSENT":
-            continue
-        if term.status == "ABSENT" or (
+        if term is _FAILED or (
             float(term.mapping_confidence or 0.0) < _MIN_SECONDARY_TAG_CONFIDENCE
         ):
+            # No usable ontology mapping: keep the paper's own words.
+            secondary_keys.add(_tag_key(piece, ""))
+            _append_tag(tags, piece, "")
             continue
         secondary_keys.add(_tag_key(term.label, term.ontology_id))
         _append_tag(tags, term.label, term.ontology_id)
@@ -365,13 +398,16 @@ def _attach_search_tags(
     normalizer: Any,
     raw_input: Any,
     primary_extra: Optional[Tuple[str, str]] = None,
+    field_key: str = "",
 ) -> None:
-    """Set field["tags"], and a private "_primary_tag" record that
+    """Set field["tags"] (with each tag's coarse level for *field_key*, see
+    `_add_coarse_levels`), and a private "_primary_tag" record that
     `_refresh_primary_tag` consumes (and removes) once the final primary is
     known."""
     tags, secondary_keys = _build_search_tags(
         field, pieces, normalizer, raw_input, primary_extra
     )
+    _add_coarse_levels(tags, field_key)
     field["tags"] = tags
     if field.get("status") != "ABSENT":
         key = _tag_key(field.get("value"), field.get("ontology_id"))
@@ -384,11 +420,13 @@ def _attach_search_tags(
         }
 
 
-def _refresh_primary_tag(field: Any) -> None:
+def _refresh_primary_tag(field: Any, field_key: str = "") -> None:
     """Re-put the field's current primary value first in field["tags"], after
     postprocessing/disambiguation may have changed it. No normalization. If the
     primary changed, the rejected original primary is dropped from the tags
-    unless another entry independently produced the same term."""
+    unless another entry independently produced the same term, or it had no
+    ontology ID (free text is the paper's own wording and stays searchable).
+    Coarse levels are recomputed for *field_key* (see `_add_coarse_levels`)."""
     if not isinstance(field, dict):
         return
     original = field.pop("_primary_tag", None)
@@ -402,8 +440,15 @@ def _refresh_primary_tag(field: Any) -> None:
         isinstance(original, dict)
         and original.get("key") != final_key
         and not original.get("independent")
+        and not str(original.get("key") or "").startswith("label:")
     ):
         drop.add(original.get("key"))
+    if not field_key:
+        # Older callers: keep whichever coarse level the tags already carry.
+        old_tags = [t for t in field.get("tags") or [] if isinstance(t, dict)]
+        for candidate, (level_key, _mapper) in _COARSE_LEVELS.items():
+            if any(level_key in t for t in old_tags):
+                field_key = candidate
     tags: List[Dict[str, str]] = []
     if field.get("status") != "ABSENT":
         _append_tag(tags, field.get("value"), field.get("ontology_id"))
@@ -411,6 +456,7 @@ def _refresh_primary_tag(field: Any) -> None:
         if _tag_key(t.get("label"), t.get("ontology_id")) in drop:
             continue
         _append_tag(tags, t.get("label"), t.get("ontology_id"))
+    _add_coarse_levels(tags, field_key)
     field["tags"] = tags
 
 
@@ -834,6 +880,7 @@ def _field_results_from_unified_payload(
         normalize_condition,
         condition_raw,
         cond_term.pre_snap,
+        field_key="condition",
     )
     for key, raw_key, normalizer in (
         ("host_species", "host_species_raw", normalize_host_species),
@@ -844,6 +891,7 @@ def _field_results_from_unified_payload(
             _split_multi_value(payload.get(raw_key)),
             normalizer,
             payload.get(raw_key),
+            field_key=key,
         )
 
     # Heuristic payloads get a confidence cap — they are less reliable

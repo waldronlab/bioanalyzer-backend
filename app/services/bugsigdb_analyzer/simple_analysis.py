@@ -237,7 +237,7 @@ async def analyze_paper_simple(
                 context=analysis_text,
             )
         for _tag_key in ("condition", "host_species", "body_site"):
-            _refresh_primary_tag(field_results.get(_tag_key))
+            _refresh_primary_tag(field_results.get(_tag_key), _tag_key)
         has_diff_abund, diff_abund_conf = _resolve_diff_abundance(
             payload, analysis_text
         )

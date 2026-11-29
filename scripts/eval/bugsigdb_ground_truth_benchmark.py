@@ -334,7 +334,9 @@ _EQUIVALENCE_ONTOLOGIES = {
 _CURIE_MEMO: Dict[Tuple[str, str], Optional[str]] = {}
 
 
-def _resolve_curie(label: str, ontologies: Tuple[Tuple[str, str], ...]) -> Optional[str]:
+def _resolve_curie(
+    label: str, ontologies: Tuple[Tuple[str, str], ...]
+) -> Optional[str]:
     """CURIE for *label* if an ontology lists it as a term name/synonym."""
     for ontology, prefix in ontologies:
         key = (ontology, label)
@@ -348,7 +350,9 @@ def _resolve_curie(label: str, ontologies: Tuple[Tuple[str, str], ...]) -> Optio
     return None
 
 
-def _ontology_equivalent(field: str, pred_labels: Set[str], gt_labels: Set[str]) -> bool:
+def _ontology_equivalent(
+    field: str, pred_labels: Set[str], gt_labels: Set[str]
+) -> bool:
     ontologies = _EQUIVALENCE_ONTOLOGIES.get(field)
     if not ontologies:
         return False
@@ -896,11 +900,11 @@ def compute_search_recall(
                         "PMID": str(pmid),
                         "field": field,
                         "curated": "; ".join(sorted(ids | labels)),
-                        "predicted_tags": "; ".join(
-                            f"{lab}|{i}" for lab, i in tags
-                        )
-                        if result is not None
-                        else "(paper missing from results)",
+                        "predicted_tags": (
+                            "; ".join(f"{lab}|{i}" for lab, i in tags)
+                            if result is not None
+                            else "(paper missing from results)"
+                        ),
                     }
                 )
         no_tags += int(lacks_tags)
@@ -921,6 +925,261 @@ def compute_search_recall(
         "unresolved_host_labels": len(unresolved),
     }
     return counts, misses
+
+
+# ---------------------------------------------------------------------------
+# search-recall at the coarse level people filter on: body region / condition
+# category (app/normalization/coarse_levels.py). Every curated value (ID or
+# label) and every predicted tag (with or without an ID) is mapped with
+# app.normalization.region_category; a paper is found when the curated and
+# predicted sets intersect.
+# ---------------------------------------------------------------------------
+
+COARSE_LEVELS = (("region", "body_site"), ("category", "condition"))
+
+
+def _coarse_mapper(level: str):
+    from app.normalization.region_category import body_region, condition_category
+
+    return body_region if level == "region" else condition_category
+
+
+def _predicted_tag_dicts(
+    result: Optional[Dict[str, Any]], field: str
+) -> List[Dict[str, Any]]:
+    """The field's tag dicts; the primary value alone for results that
+    predate `tags` (same fallback as `_predicted_tags`)."""
+    fd = ((result or {}).get("fields") or {}).get(field) or {}
+    tags = [t for t in fd.get("tags") or [] if isinstance(t, dict)]
+    if tags:
+        return tags
+    if str(fd.get("status", "")).upper() != "ABSENT" and (
+        fd.get("value") or fd.get("ontology_id")
+    ):
+        return [
+            {"label": fd.get("value") or "", "ontology_id": fd.get("ontology_id") or ""}
+        ]
+    return []
+
+
+def _tag_level(tag: Dict[str, Any], level: str, mapper: Any) -> Optional[str]:
+    """The tag's own region/category when the analysis attached one, else
+    computed from its label and ID."""
+    value = tag.get(level)
+    if value:
+        return str(value)
+    return mapper(tag.get("label") or "", tag.get("ontology_id") or "")
+
+
+def _curated_levels(gt: Dict[str, Any], field: str, mapper: Any) -> Dict[str, Set[str]]:
+    """{region or category: curated values that map to it} for one paper."""
+    out: Dict[str, Set[str]] = {}
+    for oid in gt.get(f"{field}_ids") or []:
+        value = mapper("", oid)
+        if value:
+            out.setdefault(value, set()).add(_norm_id(oid))
+    for label in gt.get(f"{field}_labels") or []:
+        value = mapper(label, "")
+        if value:
+            out.setdefault(value, set()).add(_norm(label))
+    return out
+
+
+def compute_coarse_recall(
+    results: Dict[str, Dict[str, Any]],
+    ground_truth: Dict[str, Dict[str, Any]],
+):
+    """Recall and precision at the region / category level.
+
+    Returns (stats, misses, unmapped). stats[level] has:
+      n            papers with a curated value that maps to the level
+      hits         of those, papers whose predicted set intersects it
+      tags         predicted tags on those papers; tags_mapped / tags_correct
+                   (mapped and among the paper's curated set) / tags_unmapped
+      per_key      {key: {support, returned, true_pos}}: support = papers
+                   curated with key, returned = papers a filter on key returns
+                   (predicted set contains key), true_pos = both.
+      curated_unmapped  papers with curated values none of which mapped.
+    Precision is over the same n papers (a paper without a curated value
+    can't be judged). misses: one row per paper not found. unmapped:
+    Counter-like {(level, label, id): count} of predicted tags with no level.
+    """
+    stats: Dict[str, Dict[str, Any]] = {}
+    misses: List[Dict[str, str]] = []
+    unmapped: Dict[Tuple[str, str, str], int] = {}
+    for level, field in COARSE_LEVELS:
+        mapper = _coarse_mapper(level)
+        st = {
+            "n": 0,
+            "hits": 0,
+            "tags": 0,
+            "tags_mapped": 0,
+            "tags_correct": 0,
+            "tags_unmapped": 0,
+            "curated_unmapped": 0,
+            "per_key": {},
+        }
+        for pmid, gt in ground_truth.items():
+            has_curated = bool(gt.get(f"{field}_ids") or gt.get(f"{field}_labels"))
+            curated = _curated_levels(gt, field, mapper)
+            if not curated:
+                st["curated_unmapped"] += int(has_curated)
+                continue
+            result = results.get(str(pmid))
+            tags = _predicted_tag_dicts(result, field)
+            predicted: Set[str] = set()
+            for tag in tags:
+                value = _tag_level(tag, level, mapper)
+                st["tags"] += 1
+                if not value:
+                    st["tags_unmapped"] += 1
+                    k = (
+                        level,
+                        str(tag.get("label") or ""),
+                        str(tag.get("ontology_id") or ""),
+                    )
+                    unmapped[k] = unmapped.get(k, 0) + 1
+                    continue
+                st["tags_mapped"] += 1
+                st["tags_correct"] += int(value in curated)
+                predicted.add(value)
+            st["n"] += 1
+            found = bool(predicted & set(curated))
+            st["hits"] += int(found)
+            for key in set(curated) | predicted:
+                pk = st["per_key"].setdefault(
+                    key, {"support": 0, "returned": 0, "true_pos": 0}
+                )
+                pk["support"] += int(key in curated)
+                pk["returned"] += int(key in predicted)
+                pk["true_pos"] += int(key in curated and key in predicted)
+            if not found:
+                misses.append(
+                    {
+                        "PMID": str(pmid),
+                        "level": level,
+                        "curated": "; ".join(
+                            f"{k} ({', '.join(sorted(v))})"
+                            for k, v in sorted(curated.items())
+                        ),
+                        "predicted": "; ".join(sorted(predicted)),
+                        "predicted_tags": (
+                            "; ".join(
+                                f"{t.get('label') or ''}|{t.get('ontology_id') or ''}"
+                                f"|{_tag_level(t, level, mapper) or ''}"
+                                for t in tags
+                            )
+                            if result is not None
+                            else "(paper missing from results)"
+                        ),
+                    }
+                )
+        stats[level] = st
+    return stats, misses, unmapped
+
+
+def _ratio(num: int, den: int) -> str:
+    return f"{num / den:.3f}" if den else ""
+
+
+def _write_coarse_outputs(out: Path, stats, misses, unmapped) -> List[str]:
+    """Write coarse_summary.csv, coarse_filters.csv, coarse_misses.csv and
+    coarse_unmapped_tags.csv; return the markdown lines for summary.md."""
+    summary_rows = []
+    filter_rows = []
+    for level, field in COARSE_LEVELS:
+        st = stats[level]
+        summary_rows.append(
+            {
+                "level": level,
+                "field": field,
+                "n_papers": st["n"],
+                "recall": _ratio(st["hits"], st["n"]),
+                "hits": st["hits"],
+                "tags": st["tags"],
+                "tags_mapped": st["tags_mapped"],
+                "tags_correct": st["tags_correct"],
+                "tag_precision": _ratio(st["tags_correct"], st["tags_mapped"]),
+                "tags_unmapped": st["tags_unmapped"],
+                "papers_curated_unmapped": st["curated_unmapped"],
+            }
+        )
+        for key, pk in sorted(
+            st["per_key"].items(), key=lambda kv: (-kv[1]["support"], kv[0])
+        ):
+            filter_rows.append(
+                {
+                    "level": level,
+                    "key": key,
+                    "support": pk["support"],
+                    "returned": pk["returned"],
+                    "true_pos": pk["true_pos"],
+                    "recall": _ratio(pk["true_pos"], pk["support"]),
+                    "precision": _ratio(pk["true_pos"], pk["returned"]),
+                }
+            )
+    for name, rows, fields in (
+        ("coarse_summary.csv", summary_rows, list(summary_rows[0])),
+        (
+            "coarse_filters.csv",
+            filter_rows,
+            ["level", "key", "support", "returned", "true_pos", "recall", "precision"],
+        ),
+        (
+            "coarse_misses.csv",
+            misses,
+            ["PMID", "level", "curated", "predicted", "predicted_tags"],
+        ),
+    ):
+        with open(out / name, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=fields)
+            w.writeheader()
+            w.writerows(rows)
+    with open(out / "coarse_unmapped_tags.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["level", "label", "ontology_id", "count"])
+        for (level, label, oid), count in sorted(
+            unmapped.items(), key=lambda kv: (kv[0][0], -kv[1], kv[0][1])
+        ):
+            w.writerow([level, label, oid, count])
+
+    lines = [
+        "",
+        "## Region and category (coarse search levels)",
+        "",
+        "Curated values (IDs and labels) and every predicted tag, with or "
+        "without an ID, are mapped to a body region / condition category "
+        "(app/normalization/region_category.py). A paper is found when the "
+        "two sets share a key. n = papers whose curated value maps to a key. "
+        "Tag precision = predicted tags whose key is among the paper's "
+        "curated keys / predicted tags that map to a key.",
+        "BugSigDB curates only the comparisons that yielded signatures, so a "
+        "correct tag for a site or condition the paper did study can still "
+        "count as wrong: precision here is a lower bound.",
+        "",
+        "| level | n | recall | tag precision | tags mapped | tags unmapped |",
+        "|---|---|---|---|---|---|",
+    ]
+    for r in summary_rows:
+        lines.append(
+            f"| {r['level']} | {r['n_papers']} | {r['recall']} | "
+            f"{r['tag_precision']} | {r['tags_mapped']} | {r['tags_unmapped']} |"
+        )
+    lines += [
+        "",
+        "Filter view: papers a filter on the key returns (`returned`), how "
+        "many of them are curated with it (`precision`), and how many of the "
+        "papers curated with it it returns (`recall`, of `support`).",
+        "",
+        "| level | key | support | returned | recall | precision |",
+        "|---|---|---|---|---|---|",
+    ]
+    for r in filter_rows:
+        lines.append(
+            f"| {r['level']} | {r['key']} | {r['support']} | {r['returned']} | "
+            f"{r['recall']} | {r['precision']} |"
+        )
+    return lines
 
 
 def cmd_search_recall(args: argparse.Namespace) -> int:
@@ -961,9 +1220,7 @@ def cmd_search_recall(args: argparse.Namespace) -> int:
         w.writeheader()
         w.writerows(rows)
     with open(out / "misses.csv", "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(
-            f, fieldnames=["PMID", "field", "curated", "predicted_tags"]
-        )
+        w = csv.DictWriter(f, fieldnames=["PMID", "field", "curated", "predicted_tags"])
         w.writeheader()
         w.writerows(misses)
     lines = [
@@ -988,9 +1245,15 @@ def cmd_search_recall(args: argparse.Namespace) -> int:
             f"| {r['field']} | {r['n_papers']} | {r['recall_top1']} | "
             f"{r['recall_tags_exact']} | {r['recall_tags_hierarchy']} |"
         )
+    coarse_stats, coarse_misses, unmapped = compute_coarse_recall(results, ground_truth)
+    lines += _write_coarse_outputs(out, coarse_stats, coarse_misses, unmapped)
     (out / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
     print(f"\nWrote {out}/summary.md, summary.csv, misses.csv ({len(misses)} misses)")
+    print(
+        f"Wrote {out}/coarse_summary.csv, coarse_filters.csv, coarse_misses.csv "
+        f"({len(coarse_misses)} misses), coarse_unmapped_tags.csv"
+    )
     return 0
 
 
@@ -1049,7 +1312,8 @@ def main() -> int:
 
     p_recall = sub.add_parser(
         "search-recall",
-        help="Would a search for the curated term find the paper? (tags + hierarchy)",
+        help="Would a search for the curated term find the paper? (tags + "
+        "hierarchy, plus body region / condition category recall and precision)",
     )
     p_recall.add_argument(
         "--results", required=True, help="`BioAnalyzer analyze --format json` output"

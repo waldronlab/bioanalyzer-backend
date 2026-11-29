@@ -49,17 +49,25 @@ def test_tags_dedup_by_label_when_no_id():
     assert tags == [{"label": "Diet", "ontology_id": ""}]
 
 
-def test_tags_skip_term_on_error_and_never_raise():
+def test_tags_keep_raw_piece_on_error_and_never_raise():
+    """A piece whose normalization raises is kept as a free-text tag (the
+    piece itself, no ID) so a text search still finds it."""
+
     def normalizer(text):
         if text == "boom":
-            raise RuntimeError("fail with key=abc")
+            raise RuntimeError("fail")
         return _term("Ok", "X:9")
 
     with patch.object(fe.logger, "warning") as warn:
-        tags, _ = fe._build_search_tags(
+        tags, keys = fe._build_search_tags(
             _primary("P", "X:1"), ["boom", "fine"], normalizer
         )
-    assert [t["ontology_id"] for t in tags] == ["X:1", "X:9"]
+    assert [(t["label"], t["ontology_id"]) for t in tags] == [
+        ("P", "X:1"),
+        ("boom", ""),
+        ("Ok", "X:9"),
+    ]
+    assert "label:boom" in keys
     assert warn.called
 
 
@@ -149,15 +157,88 @@ def test_unified_payload_passes_cond_term_pre_snap_into_tags():
     ]
 
 
-def test_secondary_tags_skip_absent_and_low_confidence():
+def test_secondary_tags_skip_absent_and_keep_low_confidence_as_free_text():
+    """A weak (<0.5) ontology mapping is not trusted, but the paper's own
+    words are kept as a free-text tag instead of being dropped."""
     low = NormalizedTerm("Weak", "X:7", "PRESENT", 0.4)
     table = {
-        "a": low,
+        "mesenteric lymph nodes": low,
         "b": NormalizedTerm("junk", "", "ABSENT", 0.0),
         "c": _term("C", "X:3"),
     }
-    tags, _ = fe._build_search_tags(_primary("P", "X:1"), ["a", "b", "c"], table.get)
-    assert [t["ontology_id"] for t in tags] == ["X:1", "X:3"]
+    tags, _ = fe._build_search_tags(
+        _primary("P", "X:1"), ["mesenteric lymph nodes", "b", "c"], table.get
+    )
+    assert [(t["label"], t["ontology_id"]) for t in tags] == [
+        ("P", "X:1"),
+        ("mesenteric lymph nodes", ""),
+        ("C", "X:3"),
+    ]
+
+
+def test_normalizer_returning_non_term_is_skipped():
+    tags, _ = fe._build_search_tags(_primary("P", "X:1"), ["a"], lambda t: None)
+    assert tags == [{"label": "P", "ontology_id": "X:1"}]
+
+
+def test_free_text_tags_without_id_kept_along_every_path():
+    """ID-less terms survive building, primary refresh and a changed primary."""
+    table = {
+        "breast tissue": NormalizedTerm("breast tissue", "", "PARTIALLY_PRESENT", 0.5),
+        "gastric mucosal": NormalizedTerm(
+            "gastric mucosal", "", "PARTIALLY_PRESENT", 0.5
+        ),
+    }
+    field = {
+        "status": "PARTIALLY_PRESENT",
+        "value": "breast tissue",
+        "ontology_id": "",
+    }
+    fe._attach_search_tags(
+        field,
+        ["breast tissue", "gastric mucosal"],
+        table.get,
+        "breast tissue",
+        field_key="body_site",
+    )
+    assert [(t["label"], t["ontology_id"]) for t in field["tags"]] == [
+        ("breast tissue", ""),
+        ("gastric mucosal", ""),
+    ]
+    # disambiguation / postprocessing replaces the ID-less primary: the
+    # paper's own free text stays searchable
+    field.update({"value": "breast", "ontology_id": "UBERON:0000310"})
+    fe._refresh_primary_tag(field, "body_site")
+    assert [(t["label"], t["ontology_id"]) for t in field["tags"]] == [
+        ("breast", "UBERON:0000310"),
+        ("breast tissue", ""),
+        ("gastric mucosal", ""),
+    ]
+    assert [t["region"] for t in field["tags"]] == ["breast", "breast", "gut"]
+
+
+def test_unified_payload_keeps_free_text_tags_for_all_three_fields():
+    free = lambda t: NormalizedTerm(t, "", "PARTIALLY_PRESENT", 0.5)  # noqa: E731
+    payload = {
+        "host_species_raw": "weird host",
+        "body_site_raw": "mesenteric lymph nodes",
+        "condition_raw": "skin barrier disruption",
+        "conditions": ["skin barrier disruption", "tongue coating color"],
+    }
+    with (
+        patch.object(fe, "normalize_host_species", free),
+        patch.object(fe, "normalize_body_site", free),
+        patch.object(fe, "normalize_condition", free),
+    ):
+        out = fe._field_results_from_unified_payload(payload)
+    assert out["host_species"]["tags"] == [{"label": "weird host", "ontology_id": ""}]
+    assert out["body_site"]["tags"] == [
+        {"label": "mesenteric lymph nodes", "ontology_id": "", "region": "other"}
+    ]
+    assert out["condition"]["tags"] == [
+        {"label": "skin barrier disruption", "ontology_id": "", "category": None},
+        {"label": "tongue coating color", "ontology_id": "", "category": None},
+    ]
 
 
 def test_disambiguation_drops_rejected_primary_tag():
@@ -373,3 +454,98 @@ def test_obo_iri_canonical_prefix_and_orphanet_iri(monkeypatch):
         )
         for u in urls
     )
+
+
+# ---------------------------------------------------------------------------
+# Coarse levels on tags: body-site "region", condition "category"
+# ---------------------------------------------------------------------------
+
+
+def test_unified_payload_tags_carry_region_and_category():
+    sites = {
+        "feces": _term("feces", "UBERON:0001988"),
+        "saliva": _term("saliva", "UBERON:0001836"),
+    }
+    conds = {
+        "IBD": _term("inflammatory bowel disease", "EFO:0003767"),
+        "antibiotics": NormalizedTerm(
+            "antibiotic exposure", "", "PARTIALLY_PRESENT", 0.5
+        ),
+    }
+    payload = {
+        "host_species_raw": "human",
+        "body_site_raw": "feces, saliva",
+        "condition_raw": "IBD",
+        "conditions": ["IBD", "antibiotics"],
+    }
+    with (
+        patch.object(fe, "normalize_host_species", lambda t: _term("Homo", "N:1")),
+        patch.object(
+            fe,
+            "normalize_body_site",
+            lambda t: sites[t] if t in sites else sites["feces"],
+        ),
+        patch.object(fe, "normalize_condition", lambda t: conds[t]),
+    ):
+        out = fe._field_results_from_unified_payload(payload)
+    assert [t["region"] for t in out["body_site"]["tags"]] == ["gut", "mouth"]
+    assert [t["category"] for t in out["condition"]["tags"]] == [
+        "digestive disease",
+        "drug or treatment",
+    ]
+    # host species tags get no coarse level; label/ontology_id are unchanged
+    assert out["host_species"]["tags"] == [{"label": "Homo", "ontology_id": "N:1"}]
+    assert {"label", "ontology_id", "region"} == set(out["body_site"]["tags"][0])
+
+
+def test_refresh_recomputes_level_for_new_primary():
+    field = {"status": "PRESENT", "value": "feces", "ontology_id": "UBERON:0001988"}
+    fe._attach_search_tags(field, [], lambda t: None, "feces", field_key="body_site")
+    field.update({"value": "saliva", "ontology_id": "UBERON:0001836"})
+    fe._refresh_primary_tag(field, "body_site")
+    assert [(t["ontology_id"], t["region"]) for t in field["tags"]] == [
+        ("UBERON:0001836", "mouth")
+    ]
+
+
+def test_refresh_without_field_key_keeps_existing_level_kind():
+    field = {"status": "PRESENT", "value": "obesity", "ontology_id": "EFO:0001073"}
+    fe._attach_search_tags(field, [], lambda t: None, "x", field_key="condition")
+    fe._refresh_primary_tag(field)
+    assert field["tags"] == [
+        {
+            "label": "obesity",
+            "ontology_id": "EFO:0001073",
+            "category": "metabolic disease",
+        }
+    ]
+
+
+def test_coarse_mapping_failure_sets_none_and_never_raises():
+    def boom(label, oid):
+        raise RuntimeError("bad")
+
+    tags = [{"label": "x", "ontology_id": ""}]
+    with (
+        patch.dict(fe._COARSE_LEVELS, {"body_site": ("region", boom)}),
+        patch.object(fe.logger, "warning") as warn,
+    ):
+        fe._add_coarse_levels(tags, "body_site")
+    assert tags[0]["region"] is None
+    assert warn.called
+
+
+def test_field_result_model_accepts_coarse_levels():
+    from app.api.models.api_models import FieldAnalysis
+
+    fr = FieldAnalysis(
+        status="PRESENT",
+        value="feces",
+        confidence=0.9,
+        reason_if_missing=None,
+        tags=[
+            {"label": "feces", "ontology_id": "UBERON:0001988", "region": "gut"},
+            {"label": "tumor", "ontology_id": "", "region": None},
+        ],
+    )
+    assert fr.tags[1]["region"] is None

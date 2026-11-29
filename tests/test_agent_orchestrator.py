@@ -188,7 +188,8 @@ def test_parse_experiments_single_block(orchestrator):
     exp = experiments[0]
     # host_species/body_site go through the real normalizers (ontology labels)
     assert exp.fields.host_species.value == "Homo sapiens"
-    assert exp.fields.body_site.value == "feces"
+    # "gut" names the digestive tract, no longer feces (#147 review)
+    assert exp.fields.body_site.value == "digestive tract"
     # Condition is shown in BugSigDB's own wording for the same MONDO ID
     # (app/normalization/bugsigdb_vocabulary.py).
     assert exp.fields.condition.value == "Inflammatory bowel disease"

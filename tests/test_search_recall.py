@@ -288,3 +288,217 @@ def test_top1_uses_same_synonym_rule(monkeypatch):
     assert counts["condition"]["top1"] == 1
     counts, _ = _run(results, gt, synonym_scoring=False)
     assert counts["condition"]["top1"] == 0
+
+
+# ---------------------------------------------------------------------------
+# region / category level: recall, tag precision, filter precision
+# ---------------------------------------------------------------------------
+
+_REGIONS = {
+    "UBERON:FECES": "gut",
+    "feces": "gut",
+    "stool": "gut",
+    "UBERON:SALIVA": "mouth",
+    "saliva": "mouth",
+    "dental plaque": "mouth",
+    "UBERON:SKIN": "skin",
+}
+
+
+def _fake_mapper(level):
+    def mapper(label, oid):
+        if level != "region":
+            return {"diet": "diet", "EFO:OBESITY": "metabolic disease"}.get(
+                oid or label.lower()
+            )
+        return _REGIONS.get(oid.upper()) or _REGIONS.get(label.lower())
+
+    return mapper
+
+
+def _coarse(results, gt, monkeypatch):
+    monkeypatch.setattr(gtb, "_coarse_mapper", _fake_mapper)
+    return gtb.compute_coarse_recall(results, gt)
+
+
+def _bs(tags):
+    return _field(tags[0][0] if tags else "", tags[0][1] if tags else "", tags)
+
+
+def test_coarse_recall_free_text_and_sample_types(monkeypatch):
+    results = {
+        # free-text tag without ID found at region level
+        "1": _result("1", _field("", ""), _field("", ""), _bs([("stool", "")])),
+        # saliva vs curated dental plaque: different terms, same region
+        "2": _result(
+            "2", _field("", ""), _field("", ""), _bs([("saliva", "UBERON:SALIVA")])
+        ),
+        # wrong region
+        "3": _result(
+            "3", _field("", ""), _field("", ""), _bs([("skin", "UBERON:SKIN")])
+        ),
+    }
+    gt = {
+        "1": _gt(body_site_ids=["UBERON:FECES"]),
+        "2": _gt(body_site_labels=["dental plaque"]),
+        "3": _gt(body_site_ids=["UBERON:FECES"]),
+        "4": _gt(body_site_labels=["saliva"]),  # missing from results
+        "5": _gt(body_site_labels=["unmappable site"]),  # not in denominator
+    }
+    stats, misses, unmapped = _coarse(results, gt, monkeypatch)
+    st = stats["region"]
+    assert (st["n"], st["hits"]) == (4, 2)
+    assert st["curated_unmapped"] == 1
+    assert sorted((m["PMID"], m["level"]) for m in misses) == [
+        ("3", "region"),
+        ("4", "region"),
+    ]
+    assert (
+        "paper missing" in [m for m in misses if m["PMID"] == "4"][0]["predicted_tags"]
+    )
+
+
+def test_coarse_tag_precision_and_unmapped(monkeypatch):
+    results = {
+        "1": _result(
+            "1",
+            _field("", ""),
+            _field("", ""),
+            _bs([("feces", "UBERON:FECES"), ("saliva", ""), ("tumor", "")]),
+        ),
+    }
+    gt = {"1": _gt(body_site_ids=["UBERON:FECES"])}
+    stats, _, unmapped = _coarse(results, gt, monkeypatch)
+    st = stats["region"]
+    assert (st["tags"], st["tags_mapped"], st["tags_correct"]) == (3, 2, 1)
+    assert st["tags_unmapped"] == 1
+    assert unmapped == {("region", "tumor", ""): 1}
+
+
+def test_coarse_filter_precision_per_key(monkeypatch):
+    """A 'mouth' filter returns papers 1 and 2; only 1 is an oral study."""
+    results = {
+        "1": _result("1", _field("", ""), _field("", ""), _bs([("saliva", "")])),
+        "2": _result(
+            "2",
+            _field("", ""),
+            _field("", ""),
+            _bs([("feces", ""), ("saliva", "")]),
+        ),
+        "3": _result("3", _field("", ""), _field("", ""), _bs([("feces", "")])),
+    }
+    gt = {
+        "1": _gt(body_site_labels=["saliva"]),
+        "2": _gt(body_site_labels=["feces"]),
+        "3": _gt(body_site_labels=["saliva", "feces"]),
+    }
+    stats, _, _ = _coarse(results, gt, monkeypatch)
+    per = stats["region"]["per_key"]
+    assert per["mouth"] == {"support": 2, "returned": 2, "true_pos": 1}
+    assert per["gut"] == {"support": 2, "returned": 2, "true_pos": 2}
+
+
+def test_coarse_uses_tag_level_when_present_else_computes(monkeypatch):
+    results = {
+        "1": _result(
+            "1",
+            _field("", ""),
+            _field("", ""),
+            {
+                "value": "x",
+                "ontology_id": "",
+                "status": "PRESENT",
+                "tags": [
+                    {"label": "odd", "ontology_id": "", "region": "skin"},
+                    {"label": "saliva", "ontology_id": "", "region": None},
+                ],
+            },
+        ),
+    }
+    gt = {"1": _gt(body_site_ids=["UBERON:SKIN"])}
+    stats, _, _ = _coarse(results, gt, monkeypatch)
+    st = stats["region"]
+    assert (st["hits"], st["tags_mapped"], st["tags_correct"]) == (1, 2, 1)
+
+
+def test_coarse_category_level_and_primary_fallback(monkeypatch):
+    # no tags key: the primary value is the only tag
+    results = {
+        "1": _result("1", _field("Diet", ""), _field("", ""), _field("", "")),
+    }
+    gt = {"1": _gt(condition_labels=["diet"]), "2": _gt(condition_ids=["EFO:OBESITY"])}
+    stats, misses, _ = _coarse(results, gt, monkeypatch)
+    st = stats["category"]
+    assert (st["n"], st["hits"]) == (2, 1)
+    assert [m["PMID"] for m in misses if m["level"] == "category"] == ["2"]
+
+
+def test_cmd_writes_coarse_outputs(tmp_path, monkeypatch):
+    res = tmp_path / "r.json"
+    res.write_text(
+        json.dumps(
+            [
+                _result(
+                    "1",
+                    _field("c", "MONDO:2"),
+                    _field("", ""),
+                    _bs([("saliva", ""), ("feces", "")]),
+                )
+            ]
+        )
+    )
+    gtp = tmp_path / "gt.json"
+    gtp.write_text(
+        json.dumps(
+            {
+                "1": _gt(condition_ids=["MONDO:1"], body_site_labels=["saliva"]),
+                "2": _gt(body_site_labels=["feces"]),
+            }
+        )
+    )
+    monkeypatch.setattr(gtb, "_ANCESTOR_SLEEP_SECONDS", 0)
+    monkeypatch.setattr(gtb, "_coarse_mapper", _fake_mapper)
+    import app.normalization.ols as ols
+
+    monkeypatch.setattr(
+        ols, "fetch_ancestor_ids", lambda c: ANCESTORS.get(c.upper(), set())
+    )
+    args = gtb.argparse.Namespace(
+        results=str(res),
+        ground_truth=str(gtp),
+        out=str(tmp_path / "out"),
+        ancestor_cache=str(tmp_path / "anc.json"),
+        synonym_scoring=False,
+    )
+    assert gtb.cmd_search_recall(args) == 0
+    out = tmp_path / "out"
+    summary = {r["level"]: r for r in csv.DictReader(open(out / "coarse_summary.csv"))}
+    assert summary["region"]["n_papers"] == "2"
+    assert summary["region"]["recall"] == "0.500"
+    assert summary["region"]["tag_precision"] == "0.500"
+    filters = list(csv.DictReader(open(out / "coarse_filters.csv")))
+    mouth = [r for r in filters if r["key"] == "mouth"][0]
+    assert (mouth["support"], mouth["returned"], mouth["precision"]) == (
+        "1",
+        "1",
+        "1.000",
+    )
+    misses = list(csv.DictReader(open(out / "coarse_misses.csv")))
+    assert [(m["PMID"], m["level"]) for m in misses] == [("2", "region")]
+    assert (out / "coarse_unmapped_tags.csv").exists()
+    md = (out / "summary.md").read_text()
+    assert "lower bound" in md and "| region |" in md
+    # the existing outputs are unchanged
+    rows = list(csv.DictReader(open(out / "summary.csv")))
+    assert [r["field"] for r in rows] == [
+        "condition",
+        "body_site",
+        "host_species",
+        "all",
+    ]
+    assert list(csv.DictReader(open(out / "misses.csv")))[0].keys() == {
+        "PMID",
+        "field",
+        "curated",
+        "predicted_tags",
+    }
