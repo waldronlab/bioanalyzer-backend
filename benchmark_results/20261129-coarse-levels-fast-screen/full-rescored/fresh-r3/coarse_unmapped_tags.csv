@@ -1,0 +1,10 @@
+level,label,ontology_id,count
+category,litter performance,,1
+category,persistence,,1
+category,skin barrier disruption,,1
+category,tongue coating color,,1
+region,cystic fluid,,1
+region,mucosal,,1
+region,non-cancerous adjacent tissues,,1
+region,tumor biopsy,,1
+region,tumor-adjacent biopsy,,1

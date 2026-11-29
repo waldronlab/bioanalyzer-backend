@@ -1,0 +1,13 @@
+PMID,level,curated,predicted,predicted_tags
+29091972,region,"gut (UBERON:0001988, feces)",,
+23153041,category,"immune or allergic disease (MONDO:0005083, psoriasis)",host characteristic; study design or method,skin barrier disruption by tape stripping||study design or method; gender||host characteristic
+23459324,category,"metabolic disease (MONDO:0011122, obesity)",host characteristic,body mass index||host characteristic
+23791918,category,"neurological or psychiatric (MONDO:0005404, chronic fatigue syndrome)",environment or lifestyle; other disease,myalgic encephalomyelitis/chronic fatigue syndrome||other disease; Belgium||environment or lifestyle; Norway||environment or lifestyle
+25540641,category,"metabolic disease (EFO:0009756, autoimmune type 1 diabetes)",host characteristic; immune or allergic disease,type 1 diabetes-related autoimmunity||immune or allergic disease; high genetic risk for T1D||host characteristic
+26069274,category,"digestive disease (HP:0031685, abnormal stool composition)",host characteristic,Stool consistency||host characteristic
+26606973,category,"infection (MONDO:0005366, chronic hepatitis b virus infection)",digestive disease,hepatitis B virus-induced chronic liver disease||digestive disease
+27625705,category,"digestive disease (HP:0012115, hepatitis)",infection,stage 4 hepatitis C||infection
+29740427,category,"immune or allergic disease (MONDO:0013730, graft versus host disease)",drug or treatment; other disease,acute graft-versus-host disease||other disease; allogeneic hematopoietic stem cell transplantation||drug or treatment
+29971220,category,"cancer (MONDO:0001056, gastric cancer)",infection; other disease,H. pylori -related gastric lesions||other disease; H. pylori infection||infection
+30541450,category,"metabolic disease (MONDO:0011122, obesity)",diet; environment or lifestyle,moderate-to-vigorous physical activity||environment or lifestyle; dietary fiber||diet
+30551387,category,"host characteristic (EFO:0007637, traditional chinese medicine type)",digestive disease; drug or treatment,aged constipated rats||digestive disease; Zengye decoction||drug or treatment

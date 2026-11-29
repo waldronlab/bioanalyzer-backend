@@ -1,0 +1,3 @@
+level,field,n_papers,recall,hits,tags,tags_mapped,tags_correct,tag_precision,tags_unmapped,papers_curated_unmapped
+region,body_site,100,0.980,98,126,117,112,0.957,9,0
+category,condition,100,0.950,95,156,153,116,0.758,3,0
