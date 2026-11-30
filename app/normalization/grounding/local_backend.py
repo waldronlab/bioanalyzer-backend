@@ -63,6 +63,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import threading
 from datetime import datetime, timezone
 from typing import Any, List, Optional, Tuple
 
@@ -185,9 +186,16 @@ class _Connection:
     """Uniform execute/fetch surface over sqlite3 or duckdb, so
     LocalOntologyBackend's query methods don't need to know which engine is
     live. Not a general-purpose DB-API shim - just the handful of calls this
-    module makes."""
+    module makes.
+
+    Thread-safe: the default grounding backend is one shared instance, and
+    batch analysis grounds several papers at once in worker threads. A DuckDB
+    connection rejects a second concurrent call ("connection is busy"), so
+    every call runs under one lock. Queries are indexed and take
+    milliseconds, so serializing them costs little."""
 
     def __init__(self, db_path: str):
+        self._lock = threading.RLock()
         self.engine, self._conn = self._connect(db_path)
         self._init_schema()
 
@@ -232,29 +240,35 @@ class _Connection:
                 raise
 
     def _init_schema(self) -> None:
-        for statement in _SCHEMA.strip().split(";"):
-            statement = statement.strip()
-            if statement:
-                self._conn.execute(statement)
-        if self.engine == "sqlite3":
-            self._conn.commit()
+        with self._lock:
+            for statement in _SCHEMA.strip().split(";"):
+                statement = statement.strip()
+                if statement:
+                    self._conn.execute(statement)
+            if self.engine == "sqlite3":
+                self._conn.commit()
 
     def execute(self, sql: str, params: tuple = ()) -> List[tuple]:
-        cursor = self._conn.execute(sql, params)
-        return cursor.fetchall()
+        # fetchall() inside the lock: the result set lives on the connection.
+        with self._lock:
+            cursor = self._conn.execute(sql, params)
+            return cursor.fetchall()
 
     def executemany(self, sql: str, rows: List[tuple]) -> None:
-        self._conn.executemany(sql, rows)
-        if self.engine == "sqlite3":
-            self._conn.commit()
+        with self._lock:
+            self._conn.executemany(sql, rows)
+            if self.engine == "sqlite3":
+                self._conn.commit()
 
     def commit(self) -> None:
-        if self.engine == "sqlite3":
-            self._conn.commit()
-        # DuckDB autocommits outside an explicit transaction block.
+        with self._lock:
+            if self.engine == "sqlite3":
+                self._conn.commit()
+            # DuckDB autocommits outside an explicit transaction block.
 
     def close(self) -> None:
-        self._conn.close()
+        with self._lock:
+            self._conn.close()
 
 
 class LocalOntologyBackend:
@@ -418,6 +432,51 @@ class LocalOntologyBackend:
                 (ontology, curie),
             )
         ]
+
+    def find_by_xref(self, xref: str) -> List[Tuple[str, str]]:
+        """Reverse of `get_xrefs()`: every ``(ontology, curie)`` that lists
+        *xref* as a cross-reference - e.g. MONDO:0005146 lists EFO:0001358
+        (both "post-traumatic stress disorder"). Used to move between EFO and
+        MONDO IDs for the same disease when only one of them is in BugSigDB's
+        vocabulary."""
+        return [
+            (row[0], row[1])
+            for row in self._db.execute(
+                "SELECT ontology, curie FROM xrefs WHERE xref = ?", (xref,)
+            )
+        ]
+
+    def lookup_obsolete(self, value: str, ontology: str) -> List[Tuple[str, str]]:
+        """``(curie, replaced_by)`` for *obsolete* terms whose label or exact
+        synonym equals *value*. `lookup()` deliberately never returns these;
+        this exists so a caller can follow a retired term to its replacement
+        (metacurator's obsolete-term rule) instead of finding nothing. EFO
+        retired many disease terms in favour of MONDO ones without filling
+        `replaced_by` - e.g. EFO:0001358 "post-traumatic stress disorder" - so
+        callers also check cross-references (`get_xrefs`/`find_by_xref`)."""
+        normalized = normalize(value)
+        if not normalized:
+            return []
+        rows = self._db.execute(
+            "SELECT curie, COALESCE(replaced_by, '') FROM terms "
+            "WHERE ontology = ? AND obsolete = 1 AND label_normalized = ? "
+            "UNION SELECT t.curie, COALESCE(t.replaced_by, '') FROM synonyms s "
+            "JOIN terms t ON t.ontology = s.ontology AND t.curie = s.curie "
+            "WHERE s.ontology = ? AND s.scope = 'exact' AND t.obsolete = 1 "
+            "AND s.synonym_normalized = ?",
+            (ontology, normalized, ontology, normalized),
+        )
+        return [(row[0], row[1]) for row in rows]
+
+    def is_obsolete(self, curie: str, ontology: str) -> Optional[bool]:
+        """True/False if *curie* is in this store, None if it isn't."""
+        rows = list(
+            self._db.execute(
+                "SELECT obsolete FROM terms WHERE ontology = ? AND curie = ?",
+                (ontology, curie),
+            )
+        )
+        return bool(rows[0][0]) if rows else None
 
     def clear_ontology(self, ontology: str) -> None:
         """Delete every terms/synonyms/edges/xrefs row for *ontology* -

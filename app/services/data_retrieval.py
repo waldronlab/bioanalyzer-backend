@@ -1,5 +1,6 @@
 """PubMed data retrieval service for metadata and full text extraction."""
 
+import os
 import requests
 import time
 import asyncio
@@ -15,9 +16,107 @@ except ImportError:
     USE_FULLTEXT = True
 
 from app.utils.credential_masking import mask_exception_message
+from app.utils.ncbi_rate_limiter import wait_for_ncbi_slot
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
+
+# Ceilings for the two NCBI fetches behind an analysis. Both previously timed
+# out hard (6s / 8s) and returned empty, which was survivable while only ~400
+# chars of body text ever reached the prompt; now that parsing.py budgets real
+# Methods/Results text, losing the full text loses the extraction, so the
+# full-text fetch gets the longer ceiling. Env-overridable for slow networks.
+METADATA_FETCH_TIMEOUT = float(os.getenv("NCBI_METADATA_TIMEOUT", "15"))
+FULLTEXT_FETCH_TIMEOUT = float(os.getenv("NCBI_FULLTEXT_TIMEOUT", "30"))
+
+
+def _local_tag(tag: str) -> str:
+    """Strip the XML namespace prefix from an ElementTree tag ('{ns}sec' -> 'sec')."""
+    return tag.split("}")[-1] if "}" in tag else tag
+
+
+def _all_text(node) -> str:
+    """All text under `node`, including inline markup, whitespace-collapsed.
+
+    `node.text` alone stops at the first child element, so a paragraph like
+    `<p>Patients with <italic>E. coli</italic> were enrolled.</p>` would yield
+    only "Patients with ".
+    """
+    return " ".join(" ".join(node.itertext()).split())
+
+
+def _abstract_text(article) -> str:
+    """The PubMed abstract, keeping structured-abstract labels.
+
+    A structured abstract has one <AbstractText Label="METHODS"> per part;
+    the labels tell the LLM which sentences define the study groups.
+    """
+    parts = []
+    for node in article.findall(".//Abstract/AbstractText"):
+        text = _all_text(node)
+        if not text:
+            continue
+        label = (node.get("Label") or "").strip()
+        if label and label.upper() != "UNLABELLED":
+            text = f"{label.upper()}: {text}"
+        parts.append(text)
+    return "\n".join(parts)
+
+
+def _mesh_terms(root) -> List[str]:
+    """MeSH descriptor names indexed for the paper; major topics marked with '*'."""
+    terms = []
+    for heading in root.findall(".//MedlineCitation/MeshHeadingList/MeshHeading"):
+        descriptor = heading.find("DescriptorName")
+        if descriptor is None:
+            continue
+        name = _all_text(descriptor)
+        if not name:
+            continue
+        major = descriptor.get("MajorTopicYN") == "Y" or any(
+            q.get("MajorTopicYN") == "Y" for q in heading.findall("QualifierName")
+        )
+        terms.append(f"{name}*" if major else name)
+    return terms
+
+
+def _keywords(root) -> List[str]:
+    """Author keywords from the PubMed record."""
+    return [
+        text
+        for text in (
+            _all_text(k) for k in root.findall(".//MedlineCitation/KeywordList/Keyword")
+        )
+        if text
+    ]
+
+
+def _body_section_blocks(body) -> List[str]:
+    """PMC `<body>` rendered as `Header: text` blocks, one per top-level `<sec>`.
+
+    The headers are what let bugsigdb_analyzer/parsing.py budget Methods and
+    Results separately instead of treating the whole body as one blob.
+    Paragraphs outside any `<sec>` fall back to a single "Full Text" block.
+    """
+    blocks: List[str] = []
+
+    for sec in (child for child in body if _local_tag(child.tag) == "sec"):
+        title = next((_all_text(c) for c in sec if _local_tag(c.tag) == "title"), "")
+        text = " ".join(
+            t
+            for t in (_all_text(p) for p in sec.iter() if _local_tag(p.tag) == "p")
+            if t
+        )
+        if text:
+            blocks.append(f"{title or 'Full Text'}: {text}")
+
+    loose = " ".join(
+        t for t in (_all_text(p) for p in body if _local_tag(p.tag) == "p") if t
+    )
+    if loose:
+        blocks.append(f"Full Text: {loose}")
+
+    return blocks
 
 
 class PubMedRetrieverError(Exception):
@@ -128,7 +227,7 @@ class PubMedRetriever:
         numbers app.normalization.host_species._rate_limit_delay() uses.
         """
         delay = 0.11 if self.api_key else NCBI_RATE_LIMIT_DELAY
-        time.sleep(max(delay, 0.0))
+        wait_for_ncbi_slot(delay)
 
     def _execute_request(self, url: str, params: Dict[str, Any]) -> requests.Response:
         """Execute the HTTP request."""
@@ -196,10 +295,12 @@ class PubMedRetriever:
                 logger.warning(f"No article node found for PMID {pmid}")
                 return {"error": "No article metadata found."}
 
-            title = article.findtext("ArticleTitle", default="N/A")
-            abstract = " ".join(
-                [t.text for t in article.findall(".//AbstractText") if t.text]
-            )
+            # _all_text, not .text/.findtext: those stop at the first inline
+            # tag (<i>, <sup>, ...), which cut the abstract short in about a
+            # quarter of BugSigDB papers (e.g. at an italicised species name).
+            title_node = article.find("ArticleTitle")
+            title = (_all_text(title_node) if title_node is not None else "") or "N/A"
+            abstract = _abstract_text(article)
             journal = article.findtext("Journal/Title", default="N/A")
             authors = [
                 f"{a.findtext('ForeName', default='')} {a.findtext('LastName', default='')}".strip()
@@ -213,6 +314,8 @@ class PubMedRetriever:
                 "abstract": abstract,
                 "journal": journal,
                 "authors": authors,
+                "mesh_terms": _mesh_terms(root),
+                "keywords": _keywords(root),
             }
 
             pub_date = article.findtext(
@@ -383,20 +486,16 @@ class PubMedRetriever:
                 full_text_parts.append(f"Title: {title}")
 
             # Get abstract
-            abstract = root.findtext(".//abstract")
-            if abstract:
-                full_text_parts.append(f"Abstract: {abstract}")
+            abstract = root.find(".//abstract")
+            if abstract is not None:
+                abstract_text = _all_text(abstract)
+                if abstract_text:
+                    full_text_parts.append(f"Abstract: {abstract_text}")
 
-            # Get body text
+            # Get body text, one labelled block per section
             body = root.find(".//body")
             if body is not None:
-                # Extract text from all paragraphs
-                paragraphs = []
-                for p in body.findall(".//p"):
-                    if p.text:
-                        paragraphs.append(p.text.strip())
-                if paragraphs:
-                    full_text_parts.append(f"Full Text: {' '.join(paragraphs)}")
+                full_text_parts.extend(_body_section_blocks(body))
 
             return "\n\n".join(full_text_parts)
 
@@ -478,7 +577,7 @@ class PubMedRetriever:
         async def fetch_metadata():
             try:
                 return await asyncio.wait_for(
-                    self.get_paper_metadata_async(pmid), timeout=6
+                    self.get_paper_metadata_async(pmid), timeout=METADATA_FETCH_TIMEOUT
                 )
             except asyncio.TimeoutError:
                 logger.error(f"Timeout fetching metadata for PMID {pmid}")
@@ -499,7 +598,7 @@ class PubMedRetriever:
         async def fetch_fulltext():
             try:
                 return await asyncio.wait_for(
-                    self.get_pmc_fulltext_async(pmid), timeout=8
+                    self.get_pmc_fulltext_async(pmid), timeout=FULLTEXT_FETCH_TIMEOUT
                 )
             except asyncio.TimeoutError:
                 logger.warning(f"Timeout fetching full text for PMID {pmid}")
@@ -532,4 +631,6 @@ class PubMedRetriever:
             "journal": metadata.get("journal", ""),
             "authors": metadata.get("authors", []),
             "publication_date": metadata.get("publication_date", ""),
+            "mesh_terms": metadata.get("mesh_terms", []),
+            "keywords": metadata.get("keywords", []),
         }

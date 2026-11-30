@@ -76,10 +76,13 @@ class APIConfig(BaseModel):
 
     timeout: int = Field(default=30, ge=1, le=300, description="API timeout in seconds")
     analysis_timeout: int = Field(
-        default=45, ge=1, le=600, description="Total analysis timeout in seconds"
+        default=90, ge=1, le=600, description="Total analysis timeout in seconds"
     )
     gemini_timeout: int = Field(
-        default=30, ge=1, le=300, description="Gemini API timeout in seconds"
+        default=60,
+        ge=1,
+        le=300,
+        description="Single LLM provider call timeout in seconds (<= analysis_timeout)",
     )
     frontend_timeout: int = Field(
         default=60,
@@ -224,7 +227,11 @@ class SecurityConfig(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    cors_origins: List[str] = Field(default=["*"], description="CORS allowed origins")
+    cors_origins: List[str] = Field(
+        default=[],
+        description="Browser origins allowed to call the API cross-origin. "
+        'Empty = same-origin only; ["*"] = any site.',
+    )
     enable_request_id: bool = Field(
         default=True, description="Enable request ID tracking"
     )
@@ -444,7 +451,9 @@ class BioAnalyzerSettings(BaseModel):
 
         # Security
         if os.getenv("CORS_ORIGINS"):
-            settings.security.cors_origins = os.getenv("CORS_ORIGINS").split(",")
+            settings.security.cors_origins = [
+                o.strip() for o in os.getenv("CORS_ORIGINS").split(",") if o.strip()
+            ]
         if os.getenv("ENABLE_REQUEST_ID"):
             settings.security.enable_request_id = os.getenv(
                 "ENABLE_REQUEST_ID"
@@ -475,8 +484,8 @@ class BioAnalyzerSettings(BaseModel):
             "balanced": {
                 "api": {
                     "timeout": 30,
-                    "analysis_timeout": 45,
-                    "gemini_timeout": 30,
+                    "analysis_timeout": 90,
+                    "gemini_timeout": 60,
                 },
                 "rag": {
                     "summary_quality": "balanced",
@@ -523,7 +532,7 @@ class BioAnalyzerSettings(BaseModel):
                     "requests_per_minute": 60,
                 },
                 "security": {
-                    "cors_origins": ["*"],
+                    "cors_origins": [],
                     "enable_request_id": True,
                 },
             },

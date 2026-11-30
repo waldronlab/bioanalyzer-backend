@@ -1,4 +1,6 @@
+import csv
 import time
+from pathlib import Path
 
 import pytest
 import requests
@@ -18,7 +20,10 @@ from app.normalization.condition import (
 from app.normalization.host_species import normalize_host_species
 from app.normalization.ols import format_ontology_id, ols_search
 from app.normalization.sample_size import normalize_sample_size, _simple_word_to_num
-from app.normalization.sequencing_type import normalize_sequencing_type
+from app.normalization.sequencing_type import (
+    BUGSIGDB_SEQ_VOCAB,
+    normalize_sequencing_type,
+)
 from app.normalization.types import is_null_like
 
 
@@ -260,6 +265,24 @@ def test_body_site_precise_anatomical_terms_outrank_specimen_type_alias():
     assert normalize_body_site("oral swab").label == "saliva"
 
 
+def test_body_site_tissue_phrasings_are_not_swallowed_by_the_specimen_alias():
+    """Companion to the test above. The "intestinal" -> feces specimen alias
+    is right for casual specimen text ("intestinal samples"), but a paper
+    that says "intestinal biopsy" sampled tissue, and BugSigDB curates that
+    as "intestine" (UBERON:0000160) - see PMIDs 26181352 and 35188868 in the
+    100-paper ground-truth benchmark. Fixed the same way "Small intestine"
+    was: longer, explicitly tissue-naming keys listed so LookupMatcher's
+    longest-match picks them over the bare alias."""
+    for text in ("intestinal biopsy", "Intestinal biopsies", "intestinal tissue"):
+        t = normalize_body_site(text)
+        assert t.label == "intestine"
+        assert t.ontology_id == "UBERON:0000160"
+
+    # The specimen alias itself must be completely unaffected.
+    assert normalize_body_site("intestinal samples").label == "feces"
+    assert normalize_body_site("gut microbiome").label == "feces"
+
+
 @requires_real_ontology_store
 def test_body_site_local_store_override_catches_phrasings_beyond_the_static_dict():
     """2026-08-09 semantic-hardening follow-up: the fix above (adding
@@ -446,25 +469,26 @@ def test_body_site_specificity_override_prefers_specific_descendant_when_input_s
 
 def test_condition_normalization_variants():
     t = normalize_condition("Parkinson's disease patients")
-    assert t.label == "Parkinson disease"
+    # BugSigDB's label for MONDO:0005180 (app/normalization/bugsigdb_vocabulary.py)
+    assert t.label == "Parkinson's disease"
     assert t.ontology_id == "MONDO:0005180"
     assert t.status == "PRESENT"
 
     t = normalize_condition("type 2 diabetes cohort")
-    assert t.label == "type 2 diabetes mellitus"
+    assert t.label == "Type II diabetes mellitus"
     assert t.ontology_id == "MONDO:0005148"
 
     t = normalize_condition("Type II diabetes mellitus")
-    assert t.label == "type 2 diabetes mellitus"
+    assert t.label == "Type II diabetes mellitus"
     assert t.ontology_id == "MONDO:0005148"
     assert t.mapping_confidence == 1.0
 
     t = normalize_condition("Type I diabetes mellitus")
-    assert t.label == "type 1 diabetes mellitus"
+    assert t.label == "Type I diabetes mellitus"
     assert t.ontology_id == "MONDO:0005147"
 
     t = normalize_condition("obese adults")
-    assert t.label == "obesity disorder"
+    assert t.label == "Obesity"
     assert t.ontology_id == "MONDO:0011122"
 
     t = normalize_condition("healthy controls")
@@ -495,7 +519,7 @@ def test_condition_disease_subtype_specificity_against_real_mondo_data():
     honest answer, and forcing a more specific one would mean fabricating
     an ID, exactly what this pass was told not to do."""
     t = normalize_condition("gestational diabetes")
-    assert t.label == "gestational diabetes"
+    assert t.label == "Gestational diabetes"
     assert t.ontology_id == "MONDO:0005406"
     assert t.mapping_confidence == 1.0
 
@@ -508,7 +532,7 @@ def test_condition_disease_subtype_specificity_against_real_mondo_data():
     assert normalize_condition("type 2 diabetes").ontology_id == "MONDO:0005148"
 
     t = normalize_condition("food allergy")
-    assert t.label == "food allergy"
+    assert t.label == "Food allergy"
     assert t.ontology_id == "MONDO:0700226"
 
     # "egg allergy" has no real, non-obsolete MONDO term (both real MONDO
@@ -619,58 +643,149 @@ def test_condition_disease_wins_over_comparator_arm_wording():
     studied must win even when a "vs healthy/matched controls" phrase is
     also present in the same text."""
     t = normalize_condition("IBD patients vs healthy controls")
-    assert t.label == "inflammatory bowel disease"
+    assert t.label == "Inflammatory bowel disease"
 
     t = normalize_condition("HIV patients compared to controls")
-    assert t.label == "HIV infectious disease"
+    assert t.label == "HIV infection"
 
     t = normalize_condition("ASD children vs typically developing controls")
-    assert t.label == "autism spectrum disorder"
+    assert t.label == "Autism spectrum disorder"
 
     t = normalize_condition("patients with T2D and matched controls")
-    assert t.label == "type 2 diabetes mellitus"
+    assert t.label == "Type II diabetes mellitus"
 
     # No disease mentioned at all - "healthy" must still be reachable.
     t = normalize_condition("healthy volunteers")
     assert t.label == "healthy"
 
 
-def test_sequencing_type_normalization_variants():
-    t = normalize_sequencing_type("16S rRNA gene sequencing")
-    assert t.label == "16S"
+def test_sequencing_type_vocab_is_bugsigdbs():
+    # Exactly BugSigDB's "Sequencing type" dropdown values, spelled the
+    # same way - no BioAnalyzer-only values like "shotgun" or "other".
+    assert BUGSIGDB_SEQ_VOCAB == ["16S", "18S", "WMS", "ITS / ITS2", "PCR"]
+
+
+def test_sequencing_type_vocab_matches_full_dump():
+    dump = Path(__file__).resolve().parents[1] / "full_dump.csv"
+    if not dump.exists():
+        pytest.skip("full_dump.csv (BugSigDB export) not present")
+    with open(dump, encoding="utf-8", newline="") as f:
+        # The export starts with a "# BugSigDB <date>, License: ..." line.
+        if not f.readline().startswith("#"):
+            f.seek(0)
+        values = {row["Sequencing type"] for row in csv.DictReader(f)}
+    assert values - {"", "NA"} == set(BUGSIGDB_SEQ_VOCAB)
+
+
+@pytest.mark.parametrize(
+    "raw_text, label",
+    [
+        ("16S rRNA gene sequencing", "16S"),
+        ("sequencing of the V3-V4 hypervariable region", "16S"),
+        ("V4 region amplicon sequencing", "16S"),
+        ("18S rRNA gene sequencing", "18S"),
+        ("ITS1 sequencing", "ITS / ITS2"),
+        ("internal transcribed spacer 2 amplicons", "ITS / ITS2"),
+        ("whole metagenome shotgun sequencing", "WMS"),
+        ("shotgun metagenomics study", "WMS"),
+        ("metagenomic sequencing", "WMS"),
+        ("WMS", "WMS"),
+        ("qPCR", "PCR"),
+        ("real-time PCR of Bifidobacterium", "PCR"),
+        # A specific method beats PCR - nearly every amplicon paper also
+        # mentions "PCR amplification"...
+        ("PCR amplification of the 16S rRNA gene", "16S"),
+        ("16S rRNA gene sequencing and qPCR", "16S"),
+        # ...but targeted PCR with no sequencing at all is PCR, even when
+        # the primers target a marker gene.
+        ("qPCR with 16S rRNA gene primers for Bifidobacterium", "PCR"),
+        # "Metagenomics" used loosely for a 16S survey is not WMS.
+        ("16S rRNA metagenomics", "16S"),
+        # The pronoun "its" is not ITS.
+        ("16S rRNA sequencing of its V4 region", "16S"),
+    ],
+)
+def test_sequencing_type_maps_to_bugsigdb_value(raw_text, label):
+    t = normalize_sequencing_type(raw_text)
+    assert t.label == label
     assert t.status == "PRESENT"
     assert t.ontology_id == ""
+    assert t.raw == raw_text
 
-    t = normalize_sequencing_type("whole metagenome shotgun sequencing")
-    assert t.label == "shotgun"
 
-    t = normalize_sequencing_type("shotgun metagenomics study")
-    assert t.label == "metagenomics"
+@pytest.mark.parametrize(
+    "raw_text, label",
+    [
+        # 98.8% of BugSigDB's amplicon experiments are 16S.
+        ("amplicon sequencing", "16S"),
+        # Usually shotgun metagenomics, but can mean isolate genomes.
+        ("whole-genome sequencing", "WMS"),
+        # Plain "PCR" may just be the amplification step, not targeted PCR.
+        ("PCR", "PCR"),
+    ],
+)
+def test_sequencing_type_best_guess_needs_review(raw_text, label):
+    t = normalize_sequencing_type(raw_text)
+    assert t.label == label
+    assert t.status == "PARTIALLY_PRESENT"
+    assert t.mapping_confidence < 1.0
+
+
+@pytest.mark.parametrize(
+    "legacy, label, status",
+    [
+        ("16S", "16S", "PRESENT"),
+        ("shotgun", "WMS", "PRESENT"),
+        ("metagenomics", "WMS", "PRESENT"),
+        ("ITS", "ITS / ITS2", "PRESENT"),
+        ("WGS", "WMS", "PARTIALLY_PRESENT"),
+        ("amplicon", "16S", "PARTIALLY_PRESENT"),
+    ],
+)
+def test_sequencing_type_legacy_values_remap(legacy, label, status):
+    # Values from the old BioAnalyzer-only vocabulary (still in older CSVs
+    # and feedback files) map onto BugSigDB's.
+    t = normalize_sequencing_type(legacy)
+    assert (t.label, t.status) == (label, status)
+
+
+@pytest.mark.parametrize(
+    "raw_text",
+    [
+        "RNA-seq metatranscriptomics",
+        "other",
+        "new custom chemistry",
+        "sequencing results",
+        # "v3" here is the reagent kit version, not a 16S region.
+        "Illumina MiSeq with Reagent Kit v3",
+    ],
+)
+def test_sequencing_type_without_bugsigdb_value_is_blank(raw_text):
+    # Stated, but not one of BugSigDB's values: never invent one - leave
+    # the label blank and keep the paper's own wording on .raw.
+    t = normalize_sequencing_type(raw_text)
+    assert t.label == ""
+    assert t.status == "PARTIALLY_PRESENT"
+    assert t.raw == raw_text
+
+
+def test_sequencing_type_lists_every_method_used():
+    t = normalize_sequencing_type("16S rRNA gene and shotgun metagenomic sequencing")
+    assert t.label == "16S; WMS"
     assert t.status == "PRESENT"
 
-    t = normalize_sequencing_type("ITS1 sequencing")
-    assert t.label == "ITS"
+    t = normalize_sequencing_type("16S and ITS2 amplicon sequencing")
+    assert t.label == "16S; ITS / ITS2"
 
-    t = normalize_sequencing_type("RNA-seq metatranscriptomics")
-    assert t.label == "RNA-seq"
+    # One confident method plus one best guess needs review as a whole.
+    t = normalize_sequencing_type("16S rRNA and whole genome sequencing")
+    assert t.label == "16S; WMS"
+    assert t.status == "PARTIALLY_PRESENT"
 
-    t = normalize_sequencing_type("")
-    assert t.status == "ABSENT"
 
-    # Unmatched text falls back to the "other" vocab value (status PRESENT,
-    # not PARTIALLY_PRESENT — it was found, just not classifiable), and the
-    # original wording is preserved on .raw for the "Sequencing Type Raw"
-    # side column.
-    t = normalize_sequencing_type("new custom chemistry")
-    assert t.label == "other"
-    assert t.status == "PRESENT"
-    assert t.raw == "new custom chemistry"
-
-    # A matched phrase still preserves .raw, but callers should treat the
-    # column as unnecessary when raw == normalized value.
-    t = normalize_sequencing_type("16S rRNA gene sequencing")
-    assert t.label == "16S"
-    assert t.raw == "16S rRNA gene sequencing"
+@pytest.mark.parametrize("raw_text", ["", None, "   ", "not reported", "N/A"])
+def test_sequencing_type_absent(raw_text):
+    assert normalize_sequencing_type(raw_text).status == "ABSENT"
 
 
 def test_sample_size_normalization_variants():
@@ -814,10 +929,19 @@ def test_host_species_ncbi_fallback_handles_narrowed_exceptions(monkeypatch, fak
 def test_ols_search_success(monkeypatch):
     def fake_get(url, params=None, timeout=None):
         assert url == ols_module.OLS_SEARCH_URL
+        # `synonym` mirrors what OLS4 really returns for this term: ols_search
+        # accepts a hit on the term's own label or synonyms, so a fixture
+        # without them would not match any query but "felis catus" itself.
         return _DummyResponse(
             {
                 "response": {
-                    "docs": [{"label": "felis catus", "obo_id": "NCBITaxon_9685"}]
+                    "docs": [
+                        {
+                            "label": "felis catus",
+                            "obo_id": "NCBITaxon_9685",
+                            "synonym": ["domestic cat", "cat"],
+                        }
+                    ]
                 }
             }
         )
@@ -1052,7 +1176,7 @@ def test_body_site_multiple_matches_is_partially_present():
 def test_condition_two_distinct_conditions_surfaces_candidate():
     t = normalize_condition("comorbid obesity and type 2 diabetes cohort")
     assert t.status == "PARTIALLY_PRESENT"
-    assert t.label in ("obesity disorder", "type 2 diabetes mellitus")
+    assert t.label in ("Obesity", "Type II diabetes mellitus")
     assert len(t.candidates) >= 1
     assert t.label not in (c[0] for c in t.candidates)
 
@@ -1064,7 +1188,7 @@ def test_condition_overlapping_keys_for_same_disease_stay_unambiguous():
     # candidate surfacing).
     t = normalize_condition("type 2 diabetes cohort")
     assert t.status == "PRESENT"
-    assert t.label == "type 2 diabetes mellitus"
+    assert t.label == "Type II diabetes mellitus"
     assert t.candidates == ()
 
 
@@ -1084,7 +1208,11 @@ def test_body_site_ols_fallback_success(monkeypatch):
         )
 
     monkeypatch.setattr(requests, "get", fake_get)
-    t = normalize_body_site("duodenal biopsy")
+    # Queried by the term's own name: the live OLS4 search returns no UBERON
+    # doc at all for "duodenal biopsy", so asserting it resolves to duodenum
+    # tested only the mock. This still covers the path under test - an OLS hit
+    # becoming a PRESENT NormalizedTerm at 0.9 confidence.
+    t = normalize_body_site("duodenum")
     assert t.label == "duodenum"
     assert t.ontology_id == "UBERON:0002114"
     assert t.status == "PRESENT"

@@ -4,7 +4,7 @@ analyzer.
 """
 
 import re
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from defusedxml import ElementTree
 from xml.etree.ElementTree import Element as ETElement
@@ -13,14 +13,62 @@ from xml.etree.ElementTree import Element as ETElement
 # PMC XML section parser
 # ---------------------------------------------------------------------------
 
+# Checked in order; the first pattern that matches a section title wins.
+#
+# SUPPLEMENTARY is tested before METHODS on purpose: "Supplementary
+# Material" contains "material" and used to be filed under METHODS, where it
+# ate Methods budget with figure/media stubs. The pattern is anchored to
+# "supplementary"/"supplemental" so a real Methods subsection such as
+# "Probiotic supplementation" is not swept up.
+#
+# METHODS covers the headings microbiome papers actually use for the study
+# population and design ("Participants", "Subjects", "Study population",
+# "Study design", "Cohort", "Enrolment/Recruitment", "Sample collection",
+# "Ethics statement"). Before this, those sections fell into OTHER and its
+# 400-char budget, so the model usually never saw who was studied.
 _SECTION_PATTERNS: List[Tuple[str, re.Pattern]] = [
     ("ABSTRACT", re.compile(r"abstract", re.I)),
     ("INTRODUCTION", re.compile(r"intro(?:duction)?|background", re.I)),
-    ("METHODS", re.compile(r"method|material|patient|protocol|statistical", re.I)),
+    ("SUPPLEMENTARY", re.compile(r"supplementa(?:ry|l)\b|appendix", re.I)),
+    (
+        "METHODS",
+        re.compile(
+            r"method|material|patient|protocol|statistical|participant|subject"
+            r"|population|cohort|study\s+design|enrol|recruit|sample\s+collection"
+            r"|ethic",
+            re.I,
+        ),
+    ),
     ("RESULTS", re.compile(r"result|finding", re.I)),
     ("DISCUSSION", re.compile(r"discussion|conclusion|summary", re.I)),
-    ("SUPPLEMENTARY", re.compile(r"supplement|appendix", re.I)),
 ]
+
+
+_LABELLED_BLOCK = re.compile(r"^([A-Za-z][^:\n]{0,80}):[ \t]*", re.M)
+
+
+def _parse_labelled_text(text: str) -> Dict[str, str]:
+    """Parse the `Header: text` blocks data_retrieval emits for PMC articles.
+
+    Falls back to {"FULL_TEXT": text} when no headers are present, so callers
+    still receive the whole body rather than nothing.
+    """
+    matches = list(_LABELLED_BLOCK.finditer(text))
+    if not matches:
+        return {"FULL_TEXT": text}
+
+    sections: Dict[str, List[str]] = {}
+    for i, match in enumerate(matches):
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        body = text[match.end() : end].strip()
+        if body:
+            sections.setdefault(_classify_section_title(match.group(1)), []).append(
+                body
+            )
+
+    return {key: "\n".join(vals) for key, vals in sections.items()} or {
+        "FULL_TEXT": text
+    }
 
 
 def _classify_section_title(title: str) -> str:
@@ -42,7 +90,7 @@ def _parse_pmc_sections(xml_text: str) -> Dict[str, str]:
     if not xml_text or not xml_text.strip():
         return {}
     if not xml_text.lstrip().startswith("<"):
-        return {"FULL_TEXT": xml_text}
+        return _parse_labelled_text(xml_text)
     try:
         root = ElementTree.fromstring(xml_text)
     except ElementTree.ParseError:
@@ -100,15 +148,22 @@ def _parse_pmc_sections(xml_text: str) -> Dict[str, str]:
 # Text preparation
 # ---------------------------------------------------------------------------
 
-_CONTEXT_CHAR_LIMIT = 8_000
+# ~24k chars is roughly 6k tokens: comfortably inside every supported
+# model's context and still cheap, versus the previous 8k cap that cut most
+# Methods sections (where host, body site, cohort and sample size live)
+# after 3k chars.
+_CONTEXT_CHAR_LIMIT = 24_000
 
 _SECTION_BUDGETS: Dict[str, int] = {
-    "ABSTRACT": 1_200,
-    "METHODS": 3_000,
-    "RESULTS": 2_000,
-    "INTRODUCTION": 800,
-    "DISCUSSION": 600,
-    "OTHER": 400,
+    "ABSTRACT": 2_500,
+    "METHODS": 9_000,
+    "RESULTS": 6_000,
+    "INTRODUCTION": 1_500,
+    "DISCUSSION": 1_500,
+    "OTHER": 1_000,
+    # An unsectioned body is the entire paper; the old 400-char OTHER default
+    # meant Methods/Results never reached the model at all.
+    "FULL_TEXT": 20_000,
 }
 
 
@@ -145,7 +200,14 @@ def prepare_analysis_context(
     if abstract:
         sections["ABSTRACT"] = abstract
 
-    ordered_keys = ["ABSTRACT", "METHODS", "RESULTS", "INTRODUCTION", "DISCUSSION"]
+    ordered_keys = [
+        "ABSTRACT",
+        "METHODS",
+        "RESULTS",
+        "INTRODUCTION",
+        "DISCUSSION",
+        "FULL_TEXT",
+    ]
     remaining_keys = [k for k in sections if k not in ordered_keys]
     key_order = ordered_keys + remaining_keys
 
@@ -170,3 +232,54 @@ def prepare_analysis_context(
         total_chars += overhead + len(section_text)
 
     return "".join(parts)
+
+
+# MeSH headings plus author keywords rarely exceed ~600 chars; the cap only
+# guards against a pathological record.
+_INDEX_TERMS_CHAR_LIMIT = 1_500
+
+
+def format_index_terms(
+    mesh_terms: Optional[Sequence[str]] = None,
+    keywords: Optional[Sequence[str]] = None,
+) -> str:
+    """Labelled MeSH/keyword blocks for the extraction prompt ('' if none)."""
+    blocks = []
+    mesh = [t.strip() for t in (mesh_terms or []) if t and t.strip()]
+    kws = [k.strip() for k in (keywords or []) if k and k.strip()]
+    if mesh:
+        blocks.append(
+            "MESH TERMS:\n" + _truncate("; ".join(mesh), _INDEX_TERMS_CHAR_LIMIT)
+        )
+    if kws:
+        blocks.append(
+            "KEYWORDS:\n" + _truncate("; ".join(kws), _INDEX_TERMS_CHAR_LIMIT)
+        )
+    return "\n\n".join(blocks)
+
+
+def build_analysis_text(
+    title: str,
+    abstract: str,
+    full_text: str,
+    *,
+    mesh_terms: Optional[Sequence[str]] = None,
+    keywords: Optional[Sequence[str]] = None,
+    include_index_terms: bool = True,
+) -> str:
+    """The paper text the extraction prompt sees.
+
+    Abstract/full text as from prepare_analysis_context, then the PubMed
+    index terms. A paper with no abstract in PubMed (letters, short reports)
+    falls back to its title, so it still gets an analysis instead of none.
+    """
+    text = prepare_analysis_context(abstract, full_text)
+    if not text.strip() and (title or "").strip() and title.strip() != "N/A":
+        text = f"TITLE ONLY (no abstract in PubMed):\n{title.strip()}"
+    if not text.strip():
+        return ""
+    if include_index_terms:
+        terms = format_index_terms(mesh_terms, keywords)
+        if terms:
+            text = f"{text}\n\n{terms}"
+    return text

@@ -94,6 +94,10 @@ class BioAnalyzerCLI:
         # fetches, polling) get connection keep-alive instead of a fresh
         # TCP/TLS handshake each time.
         self._session = requests.Session()
+        # Needed only when the server sets BIOANALYZER_API_KEYS.
+        api_key = os.getenv("BIOANALYZER_API_KEY")
+        if api_key:
+            self._session.headers["X-API-Key"] = api_key
 
     # ------------------------------------------------------------------
     # Environment helpers
@@ -709,9 +713,17 @@ class BioAnalyzerCLI:
         deadline = time.time() + timeout
         while time.time() < deadline:
             try:
-                status = self._session.get(
+                response = self._session.get(
                     self._build_api_url(f"/analysis-status/{job_id}"), timeout=15
-                ).json()
+                )
+                if response.status_code == 404:
+                    # Jobs live in the API process's memory; a restart drops them.
+                    print(
+                        f"❌ Job {job_id} no longer exists on the server "
+                        "(it was probably restarted). Run the analysis again."
+                    )
+                    return None
+                status = response.json()
                 state = status.get("status")
                 print(f"   ⏳ {state} ({status.get('progress', '')})")
                 if state == "completed":
@@ -923,7 +935,7 @@ class BioAnalyzerCLI:
             "host_species": "Host organism (e.g. Human, Mouse, Rat)",
             "body_site": "Sample location (e.g. Gut, Oral, Skin)",
             "condition": "Disease, treatment, or exposure studied",
-            "sequencing_type": "Molecular method (e.g. 16S, metagenomics)",
+            "sequencing_type": "Molecular method (e.g. 16S, WMS)",
             "sample_size": "Number of samples / participants",
         }
         for key, label in ANALYSIS_FIELDS.items():

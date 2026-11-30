@@ -1,10 +1,17 @@
 # app/models/unified_qa.py
+import inspect
 import logging
 import os
 import asyncio
 from typing import Dict, List, Optional, Union
 
-from app.utils.config import GEMINI_API_KEY, GEMINI_TIMEOUT, LLM_MODEL, LLM_PROVIDER
+from app.utils.config import (
+    GEMINI_API_KEY,
+    GEMINI_TIMEOUT,
+    LLM_MODEL,
+    LLM_PROVIDER,
+    LLM_TEMPERATURE,
+)
 from app.utils.credential_masking import mask_exception_message
 
 # Try to import LiteLLM provider manager first
@@ -63,12 +70,23 @@ class UnifiedQA:
         if provider is None:
             provider = LLM_PROVIDER
 
+        if provider is None and LLMProviderManager is not None:
+            # Same detection LLMProviderManager would do for itself; resolving
+            # it here lets the Gemini-only paths below honour the choice too.
+            provider = LLMProviderManager.detect_provider()
+
+        provider = provider.lower() if provider else None
+
         if model is None:
             model = LLM_MODEL
 
         self.provider = provider
         self.model = model
-        self.use_paperqa = bool(use_paperqa) and PAPERQA_AVAILABLE
+        # PaperQAAgent is Gemini-backed, so it must not take over chat() when
+        # the configured provider is something else.
+        self.use_paperqa = (
+            bool(use_paperqa) and PAPERQA_AVAILABLE and provider in (None, "gemini")
+        )
 
         self.qa_system = None
         self.llm_manager = None
@@ -93,7 +111,8 @@ class UnifiedQA:
                 )
             except Exception as paperqa_error:
                 logger.warning(
-                    f"UnifiedQA: Paper-QA initialization failed: {paperqa_error}"
+                    "UnifiedQA: Paper-QA initialization failed: %s",
+                    mask_exception_message(paperqa_error),
                 )
                 logger.info("UnifiedQA: Will fall back to non-Paper-QA providers")
                 self.use_paperqa = False
@@ -101,6 +120,8 @@ class UnifiedQA:
         if LITELLM_AVAILABLE and LLMProviderManager:
             try:
                 self.llm_manager = LLMProviderManager(provider=provider, model=model)
+                self.provider = self.llm_manager.provider.value
+                self.model = self.llm_manager.model
                 logger.info(
                     f"UnifiedQA: Using LiteLLM with provider={self.llm_manager.provider.value}, model={self.llm_manager.model}"
                 )
@@ -111,7 +132,11 @@ class UnifiedQA:
                 self.llm_manager = None
 
         if self.qa_system is None:
-            if api_key_candidate:
+            # GeminiQA is Gemini-only: build it when Gemini is what was asked
+            # for, or as a last resort when no LiteLLM manager is available.
+            if api_key_candidate and (
+                provider in (None, "gemini") or self.llm_manager is None
+            ):
                 try:
                     from .gemini_qa import GeminiQA
 
@@ -131,8 +156,42 @@ class UnifiedQA:
                 "UnifiedQA: QA system not initialized (no API keys). Chat functionality will be limited."
             )
 
-    async def chat(self, prompt: str) -> dict:
-        """Chat with the QA system. Returns dict with 'text' and 'confidence' keys."""
+    @staticmethod
+    async def _chat_with(qa_system, prompt: str, json_mode: bool) -> dict:
+        """Call a QA backend's chat(); GeminiQA understands json_mode, Paper-QA
+        does not, so only pass it when the backend's signature accepts it."""
+        accepts_json_mode = False
+        try:
+            accepts_json_mode = (
+                "json_mode" in inspect.signature(qa_system.chat).parameters
+            )
+        except (TypeError, ValueError):
+            pass
+        if accepts_json_mode:
+            return await qa_system.chat(prompt, json_mode=json_mode)
+        return await qa_system.chat(prompt)
+
+    async def chat(
+        self,
+        prompt: str,
+        *,
+        json_mode: bool = False,
+        temperature: Optional[float] = None,
+    ) -> dict:
+        """Chat with the QA system. Returns dict with 'text' and 'confidence' keys.
+
+        Args:
+            prompt: The user prompt.
+            json_mode: Ask the provider for a JSON object (``response_format``)
+                where it supports that natively; the field-extraction and
+                single-field callers set this. Plain chat callers leave it
+                False.
+            temperature: Sampling temperature; None means the configured
+                ``LLM_TEMPERATURE`` (default 0.0, deterministic extraction).
+        """
+        if temperature is None:
+            temperature = LLM_TEMPERATURE
+
         if self.use_paperqa and self.qa_system:
             try:
                 response = await self.qa_system.chat(prompt)
@@ -143,7 +202,7 @@ class UnifiedQA:
                     logger.warning(
                         f"Paper-QA returned error, falling back to GeminiQA: {response.get('text')}"
                     )
-                    return await self._fallback_to_gemini(prompt)
+                    return await self._fallback_to_gemini(prompt, json_mode=json_mode)
                 return response
             except Exception as e:
                 safe_error = mask_exception_message(e)
@@ -154,7 +213,9 @@ class UnifiedQA:
             try:
                 response = await self.llm_manager.chat(
                     messages=[{"role": "user", "content": prompt}],
+                    temperature=temperature,
                     timeout=GEMINI_TIMEOUT,
+                    json_mode=json_mode,
                 )
                 return response
             except Exception as e:
@@ -167,15 +228,17 @@ class UnifiedQA:
                 "confidence": 0.0,
             }
         try:
-            response = await self.qa_system.chat(prompt)
+            response = await self._chat_with(self.qa_system, prompt, json_mode)
             return response
         except Exception as e:
             safe_error = mask_exception_message(e)
             logger.error(f"UnifiedQA.chat error: {safe_error}")
             logger.info("Attempting fallback to GeminiQA after error")
-            return await self._fallback_to_gemini(prompt)
+            return await self._fallback_to_gemini(prompt, json_mode=json_mode)
 
-    async def _fallback_to_gemini(self, prompt: str) -> dict:
+    async def _fallback_to_gemini(
+        self, prompt: str, *, json_mode: bool = False
+    ) -> dict:
         """Fallback to Gemini API when Paper-QA fails."""
         try:
             from .gemini_qa import GeminiQA
@@ -188,7 +251,7 @@ class UnifiedQA:
                 }
 
             gemini_qa = GeminiQA(api_key=api_key)
-            response = await gemini_qa.chat(prompt)
+            response = await gemini_qa.chat(prompt, json_mode=json_mode)
             logger.info("Fallback to GeminiQA successful")
             return response
         except Exception as e:
@@ -335,7 +398,7 @@ class UnifiedQA:
             # Fallback: direct Gemini vision model
             import google.generativeai as genai
             from PIL import Image
-            import requests
+            from app.utils.url_safety import safe_requests_get
             from io import BytesIO
             import base64
 
@@ -361,7 +424,7 @@ class UnifiedQA:
             else:
                 # Download image with a bounded timeout
                 try:
-                    response = requests.get(image_url, timeout=10)
+                    response = safe_requests_get(image_url, timeout=10)
                     response.raise_for_status()
                 except Exception as req_exc:
                     logger.error(

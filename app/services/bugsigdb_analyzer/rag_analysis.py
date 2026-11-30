@@ -11,22 +11,26 @@ from typing import Any, Dict, List, Optional
 
 import app.services.bugsigdb_analyzer as _pkg
 from app.utils.credential_masking import mask_exception_message
-from app.utils.config import ANALYSIS_TIMEOUT, DEFAULT_MODEL, GEMINI_API_KEY
+from app.utils.config import ANALYSIS_TIMEOUT, GEMINI_API_KEY, INCLUDE_INDEX_TERMS
 
+from .condition_disambiguation import disambiguate_condition
 from .constants import _current_timestamp
 from .field_extraction import (
     _avg_confidence,
     _build_curation_summary,
-    _extract_structured_metadata,
     _field_results_from_unified_payload,
-    _heuristic_payload_from_text,
     _parse_json_object,
     _postprocess_field_results,
     _resolve_diff_abundance,
     create_empty_field_result,
     extract_year,
 )
-from .parsing import prepare_analysis_context
+from .parsing import build_analysis_text
+from .simple_analysis import (
+    SOURCE_HEURISTIC,
+    _extract_payload_with_retry,
+    _heuristic_payload,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +81,14 @@ async def analyze_paper_with_rag(
         full_text = texts.get("full_text", "")
         year = extract_year(texts.get("publication_date", ""))
 
-        analysis_text = prepare_analysis_context(abstract, full_text)
+        analysis_text = build_analysis_text(
+            title,
+            abstract,
+            full_text,
+            mesh_terms=texts.get("mesh_terms"),
+            keywords=texts.get("keywords"),
+            include_index_terms=INCLUDE_INDEX_TERMS,
+        )
         if not analysis_text.strip():
             logger.warning("No analysable text for PMID %s", pmid)
             return None
@@ -138,18 +149,21 @@ async def analyze_paper_with_rag(
 
         processing_time = time.time() - start_time
 
-        # ── LLM extraction ─────────────────────────────────────────────────
-        payload = await _extract_structured_metadata(
+        # ── LLM extraction (JSON mode, one retry) ──────────────────────────
+        payload = await _extract_payload_with_retry(
             context_text=context_for_prompt,
             title=title,
             journal=texts.get("journal", ""),
             year=year if year is not None else "",
+            pmid=pmid,
         )
         if not payload:
             logger.warning(
-                "Empty LLM payload for PMID %s; using heuristic fallback", pmid
+                "No LLM payload for PMID %s after retry; using heuristic fallback",
+                pmid,
             )
-            payload = _heuristic_payload_from_text(analysis_text)
+            payload = _heuristic_payload(analysis_text)
+        extraction_source = payload.get("_source", SOURCE_HEURISTIC)
 
         # Normalization can make blocking network calls (NCBI/OLS fallback
         # lookups) - run off the event loop so a slow lookup doesn't stall
@@ -158,9 +172,21 @@ async def analyze_paper_with_rag(
             _field_results_from_unified_payload, payload
         )
         field_results = _postprocess_field_results(field_results, analysis_text)
+        if "condition" in field_results:
+            field_results["condition"] = await disambiguate_condition(
+                field_results["condition"],
+                title=title,
+                abstract=abstract,
+                unified_qa=_pkg.get_unified_qa(),
+                pmid=pmid,
+                context=analysis_text,
+            )
         has_diff_abund, diff_abund_conf = _resolve_diff_abundance(
             payload, analysis_text
         )
+
+        # Report what actually ran rather than the DEFAULT_MODEL label.
+        model_label = _pkg.describe_active_model()
 
         # ── Assemble result dict ───────────────────────────────────────────
         result: Dict[str, Any] = {
@@ -176,7 +202,10 @@ async def analyze_paper_with_rag(
             "fields": field_results,
             "curation_summary": _build_curation_summary(field_results),
             "analysis_timestamp": _current_timestamp(),
-            "model_used": DEFAULT_MODEL,
+            "model_used": model_label,
+            # "llm" or "heuristic": whether the fields came from the model
+            # or from the regex fallback after the LLM returned nothing usable.
+            "extraction_source": extraction_source,
             # RAG-specific extras (not consumed by data.R; useful for debugging)
             "processing_time": processing_time,
             "rag_enabled": use_rag_final,
@@ -194,7 +223,10 @@ async def analyze_paper_with_rag(
             )
 
         logger.info(
-            "RAG analysis completed for PMID %s in %.2fs", pmid, processing_time
+            "RAG analysis completed for PMID %s in %.2fs (source=%s)",
+            pmid,
+            processing_time,
+            extraction_source,
         )
 
         try:
@@ -207,7 +239,7 @@ async def analyze_paper_with_rag(
                     "publication_date": texts.get("publication_date", ""),
                     "authors": texts.get("authors", []),
                 },
-                source=DEFAULT_MODEL,
+                source=model_label,
                 confidence=_avg_confidence(field_results),
             )
         except Exception as cache_error:
@@ -363,7 +395,7 @@ async def _query_single_field(
         logger.error("UnifiedQA not available — check GEMINI_API_KEY")
         return create_empty_field_result(field_name)
 
-    chat_call = unified_qa.chat(prompt)
+    chat_call = unified_qa.chat(prompt, json_mode=True)
     response = (
         await asyncio.wait_for(chat_call, timeout=ANALYSIS_TIMEOUT)
         if asyncio.iscoroutine(chat_call)
@@ -379,7 +411,7 @@ async def _query_single_field(
             from app.models.gemini_qa import GeminiQA
 
             response = await asyncio.wait_for(
-                GeminiQA(api_key=GEMINI_API_KEY).chat(prompt),
+                GeminiQA(api_key=GEMINI_API_KEY).chat(prompt, json_mode=True),
                 timeout=ANALYSIS_TIMEOUT,
             )
             answer_text = response.get("text", "")

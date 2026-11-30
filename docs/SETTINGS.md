@@ -46,8 +46,8 @@ The settings are organized into logical groups:
 ### API Configuration (`api`)
 
 - `timeout`: API timeout in seconds (default: 30)
-- `analysis_timeout`: Total analysis timeout in seconds (default: 45)
-- `gemini_timeout`: Gemini API timeout in seconds (default: 30)
+- `analysis_timeout`: Total analysis timeout in seconds (default: 90)
+- `gemini_timeout`: Single LLM call timeout in seconds, clamped to `analysis_timeout` (default: 60)
 - `frontend_timeout`: API client timeout in seconds (default: 60)
 - `ncbi_timeout`: NCBI API timeout in seconds (default: 60)
 - `ncbi_rate_limit_delay`: NCBI rate limit delay in seconds (default: 0.34)
@@ -99,13 +99,14 @@ The settings are organized into logical groups:
 ### Retrieval Configuration (`retrieval`)
 
 - `use_fulltext`: Use full text retrieval (default: false)
+  - Environment variable `INCLUDE_INDEX_TERMS` (default `1`): append the PubMed record's MeSH headings and author keywords to the text the LLM sees. They arrive with the same request as the abstract, so they add no NCBI call.
 - `ncbi_api_key`: NCBI API key
 - `email`: Email for NCBI API requests
 - `ncbi_api_url`: NCBI API URL
 
 ### Security Configuration (`security`)
 
-- `cors_origins`: CORS allowed origins (default: ["*"])
+- `cors_origins`: browser origins allowed to call the API cross-origin (default: `[]`, same-origin only; `["*"]` allows any site). Applies in every environment.
 - `enable_request_id`: Enable request ID tracking (default: true)
 
 ## Loading Settings

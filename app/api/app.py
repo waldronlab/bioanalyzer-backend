@@ -3,7 +3,7 @@
 import logging
 from typing import Dict
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 
 from app.api.models.api_models import HealthResponse
 from app.api.routers import (
@@ -13,16 +13,18 @@ from app.api.routers import (
 )
 from app.api.middleware.rate_limit import RateLimitMiddleware
 from app.api.middleware.request_id import RequestIDMiddleware
+from app.api.security import require_api_key
 
 from app.core.lifespan import lifespan
 from app.core.exceptions import register_exception_handlers
 
 from app.utils.config import (
+    API_KEYS,
     CORS_ORIGINS,
     ENABLE_RATE_LIMITING,
     RATE_LIMIT_PER_MINUTE,
+    TRUSTED_PROXIES,
     ENABLE_REQUEST_ID,
-    ENVIRONMENT,
     setup_logging,
 )
 
@@ -37,6 +39,8 @@ app = FastAPI(
     description="API for analyzing scientific papers and extracting BugSigDB curation fields.",
     version="1.0.0",
     lifespan=lifespan,
+    # No-op unless BIOANALYZER_API_KEYS is set; see app/api/security.py.
+    dependencies=[Depends(require_api_key)],
     contact={
         "name": "BioAnalyzer Team",
         "url": "https://github.com/your-repo/bioanalyzer-package",
@@ -45,7 +49,7 @@ app = FastAPI(
         "name": "MIT",
         "url": "https://opensource.org/licenses/MIT",
     },
-    tags_metadata=[
+    openapi_tags=[
         {
             "name": "BugSigDB Analysis",
             "description": "Core endpoints for analyzing papers for the essential BugSigDB curation fields.",
@@ -57,12 +61,26 @@ app = FastAPI(
     ],
 )
 
+if API_KEYS:
+    logger.info("API key authentication enabled (%d key(s) configured)", len(API_KEYS))
+else:
+    logger.warning(
+        "API key authentication disabled: set BIOANALYZER_API_KEYS before "
+        "exposing this API publicly"
+    )
+
+if "*" in CORS_ORIGINS and not API_KEYS:
+    logger.warning(
+        "CORS_ORIGINS allows any site while API key auth is off: any web page a "
+        "user visits can call this API from their browser"
+    )
+
 # Register centralized exception handling
 register_exception_handlers(app)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=CORS_ORIGINS if ENVIRONMENT == "production" else ["*"],
+    allow_origins=CORS_ORIGINS,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["*"],
     expose_headers=[
@@ -80,6 +98,7 @@ if ENABLE_RATE_LIMITING:
         RateLimitMiddleware,
         requests_per_minute=RATE_LIMIT_PER_MINUTE,
         enabled=ENABLE_RATE_LIMITING,
+        trusted_proxies=TRUSTED_PROXIES,
     )
     logger.info(f"Rate limiting enabled: {RATE_LIMIT_PER_MINUTE} requests/minute")
 

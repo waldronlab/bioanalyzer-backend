@@ -24,32 +24,6 @@ class NormalizedTerm:
         return cls(label="", ontology_id="", status="ABSENT", mapping_confidence=0.0)
 
 
-def best_lookup_match(lowered: str, lookup: Dict[str, str]) -> tuple[str, int] | None:
-    """
-    Find the longest lookup key that's a substring of `lowered`, returning
-    its mapped value and the matched key's length (used to break ties
-    between overlapping keys, e.g. "16s" vs "16s rrna").
-
-    Shared by sequencing_type.py and the other field normalizers, which each
-    have their own controlled-vocabulary lookup dict but need identical
-    matching logic.
-    """
-    matched = None
-    matched_len = 0
-    for key, value in lookup.items():
-        if key in lowered and len(key) > matched_len:
-            matched = value
-            matched_len = len(key)
-    if matched is None:
-        return None
-    return matched, matched_len
-
-
-def found_vocab_types(lowered: str, lookup: Dict[str, str]) -> set[str]:
-    """Return the set of distinct vocab values whose lookup key appears in `lowered`."""
-    return {value for key, value in lookup.items() if key in lowered}
-
-
 class LookupMatcher:
     """One shared implementation of "match free text against a
     keyword -> (label, ontology_id) dict" - the pattern host_species.py,
@@ -194,6 +168,18 @@ _BRITISH_TO_AMERICAN = (
     (re.compile(r"gynaecolog", re.IGNORECASE), "gynecolog"),
     (re.compile(r"diarrhoea", re.IGNORECASE), "diarrhea"),
     (re.compile(r"colour", re.IGNORECASE), "color"),
+    # Stems (no word-boundary) so inflected forms follow: ischaemic,
+    # anaemic, oedematous, diarrhoeal, leukaemic, paediatrics, haemolytic...
+    (re.compile(r"ischaem", re.IGNORECASE), "ischem"),
+    (re.compile(r"anaem", re.IGNORECASE), "anem"),
+    (re.compile(r"oedem", re.IGNORECASE), "edem"),
+    (re.compile(r"diarrhoe", re.IGNORECASE), "diarrhe"),
+    (re.compile(r"leukaem", re.IGNORECASE), "leukem"),
+    (re.compile(r"oestr(?=ogen|adiol|one|ous|us)", re.IGNORECASE), "estr"),
+    (re.compile(r"paediatr", re.IGNORECASE), "pediatr"),
+    (re.compile(r"caesarean", re.IGNORECASE), "cesarean"),
+    (re.compile(r"haemo", re.IGNORECASE), "hemo"),
+    (re.compile(r"haemat", re.IGNORECASE), "hemat"),
 )
 
 
