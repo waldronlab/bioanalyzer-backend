@@ -91,6 +91,46 @@ def _keywords(root) -> List[str]:
     ]
 
 
+# PubMed publication types that mark a paper as a review of other studies
+# rather than a report of its own data. A review can describe differential
+# abundance found by the studies it summarises, so its abstract trips the
+# signature flag, but BugSigDB curates signatures from primary studies; in
+# the search-recall benchmark 6 of the 23 flagged non-curatable papers had
+# one of these types and none of the 245 curatable papers did. Matched
+# case-insensitively against <PublicationType> names (see
+# https://www.nlm.nih.gov/mesh/pubtypes.html). Editorials, comments and
+# letters are left out on purpose: a research letter can report primary data.
+REVIEW_PUBLICATION_TYPES = frozenset(
+    {
+        "review",
+        "systematic review",
+        "meta-analysis",
+        "network meta-analysis",
+        "scoping review",
+    }
+)
+
+
+def _publication_types(root) -> List[str]:
+    """PubMed publication types for the record (e.g. "Journal Article",
+    "Review"), in record order, without duplicates."""
+    types: List[str] = []
+    for node in root.findall(".//PublicationTypeList/PublicationType"):
+        name = _all_text(node)
+        if name and name not in types:
+            types.append(name)
+    return types
+
+
+def is_review_publication(publication_types: Optional[List[str]]) -> bool:
+    """True when any publication type is a review type
+    (REVIEW_PUBLICATION_TYPES)."""
+    return any(
+        (t or "").strip().lower() in REVIEW_PUBLICATION_TYPES
+        for t in publication_types or []
+    )
+
+
 def _body_section_blocks(body) -> List[str]:
     """PMC `<body>` rendered as `Header: text` blocks, one per top-level `<sec>`.
 
@@ -316,6 +356,7 @@ class PubMedRetriever:
                 "authors": authors,
                 "mesh_terms": _mesh_terms(root),
                 "keywords": _keywords(root),
+                "publication_types": _publication_types(article),
             }
 
             pub_date = article.findtext(
@@ -633,4 +674,5 @@ class PubMedRetriever:
             "publication_date": metadata.get("publication_date", ""),
             "mesh_terms": metadata.get("mesh_terms", []),
             "keywords": metadata.get("keywords", []),
+            "publication_types": metadata.get("publication_types", []),
         }

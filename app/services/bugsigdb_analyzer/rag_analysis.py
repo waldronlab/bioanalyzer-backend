@@ -10,6 +10,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 import app.services.bugsigdb_analyzer as _pkg
+from app.services.data_retrieval import is_review_publication
 from app.utils.credential_masking import mask_exception_message
 from app.utils.config import ANALYSIS_TIMEOUT, GEMINI_API_KEY, INCLUDE_INDEX_TERMS
 
@@ -19,6 +20,7 @@ from .field_extraction import (
     _avg_confidence,
     _build_curation_summary,
     _field_results_from_unified_payload,
+    _refresh_primary_tag,
     _parse_json_object,
     _postprocess_field_results,
     _resolve_diff_abundance,
@@ -80,6 +82,7 @@ async def analyze_paper_with_rag(
         abstract = texts.get("abstract", "")
         full_text = texts.get("full_text", "")
         year = extract_year(texts.get("publication_date", ""))
+        publication_types = list(texts.get("publication_types") or [])
 
         analysis_text = build_analysis_text(
             title,
@@ -181,6 +184,8 @@ async def analyze_paper_with_rag(
                 pmid=pmid,
                 context=analysis_text,
             )
+        for _tag_key in ("condition", "host_species", "body_site"):
+            _refresh_primary_tag(field_results.get(_tag_key), _tag_key)
         has_diff_abund, diff_abund_conf = _resolve_diff_abundance(
             payload, analysis_text
         )
@@ -199,6 +204,11 @@ async def analyze_paper_with_rag(
             "has_differential_abundance": has_diff_abund,
             "differential_abundance_confidence": diff_abund_conf,
             "in_bugsigdb": _pkg.is_in_bugsigdb(pmid),
+            # PubMed publication types; is_review marks reviews and
+            # meta-analyses, which can report differential abundance from
+            # other studies. Kept separate from has_differential_abundance.
+            "publication_types": publication_types,
+            "is_review": is_review_publication(publication_types),
             "fields": field_results,
             "curation_summary": _build_curation_summary(field_results),
             "analysis_timestamp": _current_timestamp(),
