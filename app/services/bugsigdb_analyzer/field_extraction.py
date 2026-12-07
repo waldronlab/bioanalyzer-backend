@@ -83,6 +83,28 @@ SOURCE_LLM = "llm"
 SOURCE_HEURISTIC = "heuristic"  # _heuristic_payload_from_text regex fallback
 SOURCE_REGEX = "regex"  # _postprocess_field_results deterministic override
 
+# A count in free text, keeping the original 5-digit cap: "1,234".."99,999"
+# with a thousands separator, or up to 5 plain digits. Larger comma numbers
+# (population/GWAS cohorts such as "n = 129,155") behave exactly as before.
+_COUNT_PATTERN = r"(\d{1,2},\d{3}(?![,\d])|\d{1,5})"
+
+_HUMAN_TAXON = "NCBITaxon:9606"
+# Naming a non-human host blocks the "assume human" override in
+# _postprocess_field_results. Only mouse/rat used to block it, so a zebrafish,
+# piglet or macaque study whose host the LLM missed, and whose text mentions a
+# "control group", was recorded as Homo sapiens. The list is limited to terms
+# that almost always name the animal being studied. Food and pet nouns
+# ("chicken", "pigs", "cow's milk", "dogs", "cats") and words common in human
+# papers ("murine models", "swine flu") are left out on purpose: blocking the
+# override there would lose recall on human studies.
+_NON_HUMAN_HOST_RE = re.compile(
+    r"\b(?:mouse|mice|rats?|mus\s+musculus|rattus\s+norvegicus"
+    r"|zebrafish|danio\s+rerio|piglets?|sus\s+scrofa|gallus\s+gallus"
+    r"|broilers?|rabbits|oryctolagus\s+cuniculus|macaques?|rhesus\s+monkeys?"
+    r"|non-?human\s+primates?|marmosets?|hamsters?|guinea\s+pigs?|ferrets?"
+    r"|drosophila|c\.\s*elegans|caenorhabditis)\b"
+)
+
 # Below this self-reported condition_confidence (see EXTRACTION_PROMPT: 0.4 =
 # ambiguous, 0.2 = guessed) the condition is never auto-accepted.
 MIN_AUTO_CONDITION_CONFIDENCE = 0.5
@@ -315,26 +337,69 @@ def _is_low_quality_cached_result(analysis_data: Dict[str, Any]) -> bool:
 
 
 def _parse_json_object(raw_text: str) -> Dict[str, Any]:
+    """The first JSON *object* in an LLM reply, or {} if there is none.
+
+    Only a dict counts. `json.loads` happily returns a list, string or number
+    for replies like `[{...}]`, `"n/a"` or `42`; the callers index the result
+    as a dict (`payload["_source"] = ...`), so those used to raise TypeError
+    and lose the whole paper instead of retrying / falling back.
+    """
     if not raw_text:
         return {}
     try:
-        return json.loads(raw_text)
+        parsed = json.loads(raw_text)
+        if isinstance(parsed, dict):
+            return parsed
     except json.JSONDecodeError:
         pass
     start = raw_text.find("{")
     end = raw_text.rfind("}") + 1
     if start != -1 and end > start:
         try:
-            return json.loads(raw_text[start:end])
+            parsed = json.loads(raw_text[start:end])
+            if isinstance(parsed, dict):
+                return parsed
         except json.JSONDecodeError:
             pass
     fenced = re.search(r"```(?:json)?\s*(\{.*\})\s*```", raw_text, flags=re.S)
     if fenced:
         try:
-            return json.loads(fenced.group(1))
+            parsed = json.loads(fenced.group(1))
+            if isinstance(parsed, dict):
+                return parsed
         except json.JSONDecodeError:
             pass
     return {}
+
+
+def _coerce_raw_text(value: Any, *, first_only: bool = False) -> Optional[str]:
+    """Coerce an LLM `*_raw` value to the string the normalizers expect.
+
+    The prompt asks for strings, but JSON mode does not stop a model returning
+    a list (["human", "mouse"]), a number or a bool. The normalizers call
+    str methods on the value, so those raised TypeError and lost the paper.
+    Lists follow the prompt's own rules: joined with " and " (multiple
+    species/sites/methods), or the first entry when `first_only` (condition_raw
+    is conditions[0]). Bools/dicts carry no usable value and become None.
+    """
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, bool) or isinstance(value, dict):
+        return None
+    if isinstance(value, (list, tuple)):
+        items = [
+            str(v).strip()
+            for v in value
+            if v is not None
+            and not isinstance(v, (bool, dict, list))
+            and str(v).strip()
+        ]
+        if not items:
+            return None
+        return items[0] if first_only else " and ".join(items)
+    if isinstance(value, (int, float)):
+        return str(value)
+    return None
 
 
 def _heuristic_payload_from_text(text: str) -> Dict[str, Any]:
@@ -409,14 +474,16 @@ def _heuristic_payload_from_text(text: str) -> Dict[str, Any]:
         sequencing_type_raw = "sequencing"
 
     sample_size_raw: Optional[int] = None
-    n_match = re.search(r"\bn\s*=\s*(\d{1,5})\b", lower)
+    # Thousands separators are part of the number: `\d{1,5}\b` alone read
+    # "n = 1,234" as 1 and "1,234 participants" as 234.
+    n_match = re.search(rf"\bn\s*=\s*{_COUNT_PATTERN}\b", lower)
     if n_match:
-        sample_size_raw = int(n_match.group(1))
+        sample_size_raw = int(n_match.group(1).replace(",", ""))
     else:
         mentions = [
-            int(m.group(1))
+            int(m.group(1).replace(",", ""))
             for m in re.finditer(
-                r"\b(\d{1,5})\s+(?:participants?|subjects?|patients?|controls?|samples?|men|women)\b",
+                rf"\b{_COUNT_PATTERN}\s+(?:participants?|subjects?|patients?|controls?|samples?|men|women)\b",
                 lower,
             )
         ]
@@ -482,17 +549,21 @@ def _postprocess_field_results(
             r"\b(human|humans|men|women|participants?|subjects?|volunteers?|patients?|athletes?|controls?)\b",
             text,
         )
-        and not re.search(r"\b(mouse|mice|rat|rats)\b", text)
+        and not _NON_HUMAN_HOST_RE.search(text)
     ):
         host.update(
             {
                 "value": "Homo sapiens",
                 "status": "PRESENT",
-                "ontology_id": "NCBITaxon:9606",
+                "ontology_id": _HUMAN_TAXON,
                 "mapping_confidence": 1.0,
                 "confidence": max(float(host.get("confidence", 0.0) or 0.0), 0.75),
                 "reason_if_missing": "",
                 "source": SOURCE_REGEX,
+                # A regex guess, so capped at "review" like the condition
+                # override below. Keeping the ABSENT field's "none" tier showed
+                # a grounded NCBITaxon ID as UNGROUNDED.
+                "mapping_tier": TIER_REVIEW,
             }
         )
         out["host_species"] = host
@@ -606,15 +677,19 @@ def _field_results_from_unified_payload(
     # condition_raw is conditions[0] per the prompt; fall back to the list if
     # the model filled "conditions" but left condition_raw empty.
     conditions = _condition_list(payload)
-    condition_raw = payload.get("condition_raw")
+    condition_raw = _coerce_raw_text(payload.get("condition_raw"), first_only=True)
     if not _clean_str(condition_raw) and conditions:
         condition_raw = conditions[0]
 
-    host_term = normalize_host_species(payload.get("host_species_raw"))
-    body_term = normalize_body_site(payload.get("body_site_raw"))
+    host_term = normalize_host_species(
+        _coerce_raw_text(payload.get("host_species_raw"))
+    )
+    body_term = normalize_body_site(_coerce_raw_text(payload.get("body_site_raw")))
     cond_term = normalize_condition(condition_raw)
-    seq_term = normalize_sequencing_type(payload.get("sequencing_type_raw"))
-    samp_term = normalize_sample_size(payload.get("sample_size_raw"))
+    seq_term = normalize_sequencing_type(
+        _coerce_raw_text(payload.get("sequencing_type_raw"))
+    )
+    samp_term = normalize_sample_size(_coerce_raw_text(payload.get("sample_size_raw")))
 
     field_results = {
         "host_species": _build_field_result_from_term(host_term),

@@ -285,6 +285,14 @@ BioAnalyzer analyze --file pmids.txt --format csv -o predictions.csv
 BioAnalyzer analyze --file pmids.txt --format csv -o predictions.csv --refresh
 ```
 
+**Output streams and exit status.** Progress lines ("🔬 Analysing…",
+"[1/3] PMID…", "✅ Done") go to stderr; only the rendered results go to
+stdout, so `BioAnalyzer analyze … --format csv > predictions.csv` gives a
+clean CSV. The command exits non-zero when no PMID could be analysed, when
+no PMIDs were given, or when `--file` cannot be read. If only some PMIDs
+fail, it exits 0, writes the ones that succeeded, and lists the failed PMIDs
+on stderr.
+
 ### `BioAnalyzer analyze-url`
 
 Runs the separate URL-based study-analysis pipeline
@@ -451,7 +459,7 @@ BioAnalyzer            # same as `help` with no arguments
 |---|---|
 | `NCBI_API_KEY`, `EMAIL` | Required for PubMed/PMC access (search, curate, retrieve, analyze) |
 | `GEMINI_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `OLLAMA_BASE_URL` | One LLM credential; provider auto-detects, override with `LLM_PROVIDER` |
-| `BIOANALYZER_API_URL` | API base the CLI talks to for `analyze`/`analyze-url`/`qa` (default `http://localhost:8000/api/v1`) — point this at a remote/staging API instead of localhost |
+| `BIOANALYZER_API_URL` | API the CLI talks to for `analyze`/`analyze-url`/`qa` and its health checks (default `http://localhost:8000/api/v1`). Either the root URL (`http://host:8000`) or the `/api/v1` base is accepted; a root URL gets `/api/v1` appended. Point this at a remote/staging API instead of localhost |
 | `BIOANALYZER_API_KEY` | Sent as the `X-API-Key` header. Needed only when the server sets `BIOANALYZER_API_KEYS` |
 | `BIOANALYZER_ANALYZE_TIMEOUT` | Per-PMID HTTP timeout (seconds) for `analyze`, default `180` |
 | `BIOANALYZER_PATH` | Where the `BioAnalyzer` global wrapper looks for this repo, if not run from inside it |

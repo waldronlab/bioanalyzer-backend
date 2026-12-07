@@ -19,6 +19,7 @@ import io
 import json
 import os
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -30,6 +31,8 @@ sys.path.insert(0, str(project_root))
 from app.services.pubmed_queries import RECOMMENDED_DISCOVERY_QUERY, SEARCH_PRESETS
 from app.services.data_retrieval import PubMedRetriever
 from scripts.cli_rendering import render_results
+from scripts.api_url import api_versioned_base
+from app.utils.credential_masking import mask_exception_message
 
 
 def _load_analyzed_pmids(state_path: Path) -> set[str]:
@@ -42,18 +45,70 @@ def _load_analyzed_pmids(state_path: Path) -> set[str]:
         return set()
 
 
-def _save_analyzed_pmids(state_path: Path, pmids: set[str]) -> None:
+# A PMID that fails on this many separate runs is parked in "given_up" for
+# _GIVE_UP_COOLDOWN_DAYS instead of being retried daily, so a paper the API
+# cannot analyse isn't paid for every day. It is never recorded as analyzed:
+# after the cooldown it gets another attempt, so no paper is skipped for
+# good. (A failure can't be judged permanent from one response: an NCBI
+# outage also surfaces as the API's 404.)
+_MAX_FAILED_RUNS = 3
+_GIVE_UP_COOLDOWN_DAYS = 30
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _load_state_map(state_path: Path, key: str) -> dict:
+    """A dict-valued entry of the state file; {} if absent (old state files)."""
+    if not state_path.exists():
+        return {}
+    try:
+        raw = json.loads(state_path.read_text(encoding="utf-8")).get(key, {})
+        return {str(k): v for k, v in raw.items()} if isinstance(raw, dict) else {}
+    except (json.JSONDecodeError, OSError, AttributeError):
+        return {}
+
+
+def _load_failed_attempts(state_path: Path) -> dict[str, int]:
+    """Per-PMID count of runs that failed; {} for old state files."""
+    out: dict[str, int] = {}
+    for pmid, count in _load_state_map(state_path, "failed_attempts").items():
+        try:
+            out[pmid] = int(count)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _in_give_up_cooldown(given_up_at: str | None) -> bool:
+    if not given_up_at:
+        return False
+    try:
+        since = datetime.fromisoformat(given_up_at)
+    except (TypeError, ValueError):
+        return False
+    if since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    return (_now() - since).days < _GIVE_UP_COOLDOWN_DAYS
+
+
+def _save_analyzed_pmids(
+    state_path: Path,
+    pmids: set[str],
+    failed_attempts: dict[str, int] | None = None,
+    given_up: dict[str, str] | None = None,
+) -> None:
     state_path.parent.mkdir(parents=True, exist_ok=True)
-    state_path.write_text(
-        json.dumps(
-            {
-                "analyzed_pmids": sorted(pmids),
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-            },
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
+    state: dict = {
+        "analyzed_pmids": sorted(pmids),
+        "updated_at": _now().isoformat(),
+    }
+    if failed_attempts:
+        state["failed_attempts"] = dict(sorted(failed_attempts.items()))
+    if given_up:
+        state["given_up"] = dict(sorted(given_up.items()))
+    state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
 
 
 def _merge_predictions(existing_csv: str, new_csv: str) -> tuple[str, int]:
@@ -119,19 +174,93 @@ def _auth_headers() -> dict[str, str]:
     return {"X-API-Key": api_key} if api_key else {}
 
 
+# HTTP 429 from the API's own rate limiter (default 60 req/min) is transient:
+# retry a few times instead of dropping the PMID for this run.
+_MAX_429_RETRIES = 3
+_DEFAULT_429_WAIT_S = 10.0
+
+
+def _retry_after_seconds(resp, attempt: int) -> float:
+    try:
+        return max(0.0, min(float(resp.headers.get("Retry-After", "")), 120.0))
+    except (TypeError, ValueError, AttributeError):
+        return _DEFAULT_429_WAIT_S * attempt
+
+
 def _analyze_pmids(pmids: list[str], api_base: str, timeout: int) -> list[dict]:
     results: list[dict] = []
     for pmid in pmids:
         url = f"{api_base.rstrip('/')}/analyze/{pmid}"
         try:
-            resp = requests.get(url, timeout=timeout, headers=_auth_headers())
+            for attempt in range(1, _MAX_429_RETRIES + 2):
+                resp = requests.get(url, timeout=timeout, headers=_auth_headers())
+                if resp.status_code == 429 and attempt <= _MAX_429_RETRIES:
+                    wait = _retry_after_seconds(resp, attempt)
+                    print(
+                        f"WARN PMID {pmid}: rate limited (429); retrying in {wait:.0f}s"
+                    )
+                    time.sleep(wait)
+                    continue
+                break
             if resp.status_code == 200:
                 results.append(resp.json())
             else:
                 print(f"WARN PMID {pmid}: {resp.status_code} {resp.text[:120]}")
         except requests.RequestException as exc:
-            print(f"ERROR PMID {pmid}: {exc}")
+            print(f"ERROR PMID {pmid}: {mask_exception_message(exc)}")
     return results
+
+
+def _record_outcomes(
+    state_path: Path,
+    analyzed: set[str],
+    new_pmids: list[str],
+    analyzed_results: list[dict],
+) -> None:
+    """Update the state file after a run.
+
+    Records only PMIDs the API returned a result for. Marking every requested
+    PMID meant a transient failure (429, 5xx, timeout) was written to the
+    state file and that paper was skipped on every later run. PMIDs dropped by
+    --high-confidence-only were analysed, so they count. A PMID failing on
+    _MAX_FAILED_RUNS separate runs is parked in "given_up" (not analyzed) and
+    retried after _GIVE_UP_COOLDOWN_DAYS; failing again re-parks it.
+    """
+    succeeded = {str(r.get("pmid")) for r in analyzed_results if r.get("pmid")}
+    failed_attempts = _load_failed_attempts(state_path)
+    given_up = _load_state_map(state_path, "given_up")
+    now = _now().isoformat()
+    retry, parked = [], []
+    for pmid in new_pmids:
+        if pmid in succeeded:
+            failed_attempts.pop(pmid, None)
+            given_up.pop(pmid, None)
+            analyzed.add(pmid)
+            continue
+        if pmid in given_up:
+            # Post-cooldown attempt failed too: park it for another cooldown.
+            given_up[pmid] = now
+            parked.append(pmid)
+            continue
+        failed_attempts[pmid] = failed_attempts.get(pmid, 0) + 1
+        if failed_attempts[pmid] >= _MAX_FAILED_RUNS:
+            failed_attempts.pop(pmid)
+            given_up[pmid] = now
+            parked.append(pmid)
+        else:
+            retry.append(pmid)
+    if retry:
+        print(
+            f"{len(retry)} PMID(s) failed and will be retried next run: "
+            + ", ".join(retry[:20])
+            + (" ..." if len(retry) > 20 else "")
+        )
+    if parked:
+        print(
+            f"{len(parked)} PMID(s) keep failing; next retry in "
+            f"{_GIVE_UP_COOLDOWN_DAYS} days: " + ", ".join(parked)
+        )
+    _save_analyzed_pmids(state_path, analyzed, failed_attempts, given_up)
 
 
 def main() -> int:
@@ -173,9 +302,8 @@ def main() -> int:
 
     import os
 
-    api_base = args.api_url or os.getenv(
-        "BIOANALYZER_API_URL", "http://localhost:8000/api/v1"
-    )
+    # Root URL or /api/v1 base are both accepted (see scripts/api_url.py).
+    api_base = api_versioned_base(args.api_url or os.getenv("BIOANALYZER_API_URL"))
 
     if args.pmids_file:
         pmids = [
@@ -190,15 +318,29 @@ def main() -> int:
 
     state_path = Path(args.state_file)
     analyzed = _load_analyzed_pmids(state_path) if args.skip_analyzed else set()
-    new_pmids = [p for p in pmids if p not in analyzed]
+    # PMIDs parked after repeated failures wait out their cooldown, unless
+    # --no-skip-analyzed asks for everything to be reprocessed.
+    cooling = (
+        {
+            p
+            for p, since in _load_state_map(state_path, "given_up").items()
+            if _in_give_up_cooldown(since)
+        }
+        if args.skip_analyzed
+        else set()
+    )
+    new_pmids = [p for p in pmids if p not in analyzed and p not in cooling]
     if not new_pmids:
         print("No new PMIDs to analyze.")
         return 0
 
     print(f"Analyzing {len(new_pmids)} PMID(s) via {api_base}...")
     results = _analyze_pmids(new_pmids, api_base, args.timeout)
+    analyzed_results = list(results)
     if not results:
         print("No analysis results.")
+        # Still count the failures toward the retry cap; exit 1 as before.
+        _record_outcomes(state_path, analyzed, new_pmids, analyzed_results)
         return 1
 
     if args.high_confidence_only:
@@ -225,8 +367,7 @@ def main() -> int:
     out_path.write_text(csv_text, encoding="utf-8")
     print(f"Wrote {len(results)} new row(s) to {out_path} ({total} total)")
 
-    analyzed.update(new_pmids)
-    _save_analyzed_pmids(state_path, analyzed)
+    _record_outcomes(state_path, analyzed, new_pmids, analyzed_results)
     return 0
 
 

@@ -13,6 +13,7 @@ except ImportError:
     LLMProviderManager = None
 
 from app.utils.config import GEMINI_TIMEOUT
+from app.utils.llm_response import is_llm_error_response
 from paperqa.types import Text
 
 
@@ -143,6 +144,13 @@ class ChunkReRanker:
                     temperature=0.1,
                     timeout=GEMINI_TIMEOUT,
                 )
+                if is_llm_error_response(response):
+                    # chat() returns provider errors/timeouts as text instead
+                    # of raising. Scoring that text took the first number in
+                    # it ("... 429 ..." -> 10.0, "timed out after 60" -> 10.0),
+                    # so every chunk got top relevance during an outage.
+                    # Treat it like the exception path below.
+                    raise RuntimeError("LLM rerank call returned an error")
                 score = self._parse_score_from_response_10_scale(
                     response.get("text", "")
                 )

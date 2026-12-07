@@ -1027,3 +1027,74 @@ def test_local_backend_reachable_from_stays_fast_against_real_ncbitaxon_data():
         backend.close()
     assert result is True
     assert elapsed < 1.0, f"reachable_from() took {elapsed:.3f}s, expected < 1.0s"
+
+
+# Regression: _build_default_backend() runs at import time (tiering's
+# _DEFAULT_BACKEND). An unopenable local store - DuckDB's exclusive lock held by
+# another process (second uvicorn worker, a CLI script, ontology_sync.py), or an
+# unwritable directory - raised there and stopped the API from importing.
+
+
+def _unopenable_db_path(tmp_path):
+    # The "directory" is a regular file, so os.makedirs() in _connect() fails.
+    blocker = tmp_path / "not_a_dir"
+    blocker.write_text("x")
+    return str(blocker / "store" / "ontology_store.db")
+
+
+def test_chain_mode_degrades_to_ols_when_local_store_cannot_open(monkeypatch, tmp_path):
+    monkeypatch.setenv("GROUNDING_BACKEND_MODE", "chain")
+    monkeypatch.setenv("LOCAL_ONTOLOGY_DB_PATH", _unopenable_db_path(tmp_path))
+    assert isinstance(_build_default_backend(), OLSBackend)
+
+
+def test_chain_mode_degrades_to_ols_when_store_is_locked(monkeypatch):
+    import app.normalization.grounding.local_backend as local_backend_mod
+
+    class _Locked:
+        def __init__(self, *a, **k):
+            raise IOError("Could not set lock on file: Conflicting lock is held")
+
+    monkeypatch.setenv("GROUNDING_BACKEND_MODE", "chain")
+    monkeypatch.setattr(local_backend_mod, "LocalOntologyBackend", _Locked)
+    assert isinstance(_build_default_backend(), OLSBackend)
+
+
+def test_local_mode_still_fails_loudly_when_store_cannot_open(monkeypatch, tmp_path):
+    # Explicitly-offline mode must not silently start making OLS calls.
+    monkeypatch.setenv("GROUNDING_BACKEND_MODE", "local")
+    monkeypatch.setenv("LOCAL_ONTOLOGY_DB_PATH", _unopenable_db_path(tmp_path))
+    with pytest.raises(OSError):
+        _build_default_backend()
+
+
+def test_chain_mode_survives_a_real_duckdb_lock_held_by_another_process(
+    monkeypatch, tmp_path
+):
+    """The real failure: a second process (uvicorn worker, CLI/benchmark
+    script, ontology_sync.py) already has the DuckDB store open."""
+    import subprocess
+    import sys
+
+    duckdb = pytest.importorskip("duckdb")
+    db_path = tmp_path / "ontology_store.db"
+    duckdb.connect(str(db_path)).close()  # a real DuckDB file
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import duckdb, sys, time; c = duckdb.connect(sys.argv[1]); "
+            "print('locked', flush=True); time.sleep(60)",
+            str(db_path),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout.readline().strip() == "locked"
+        monkeypatch.setenv("GROUNDING_BACKEND_MODE", "chain")
+        monkeypatch.setenv("LOCAL_ONTOLOGY_DB_PATH", str(db_path))
+        assert isinstance(_build_default_backend(), OLSBackend)
+    finally:
+        holder.kill()
+        holder.wait()

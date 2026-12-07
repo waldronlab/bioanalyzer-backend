@@ -195,3 +195,56 @@ class TestRealWorldScenarios:
         """
         masked = mask_string(traceback_text)
         assert "AIzaSyD1234567890abcdef" not in masked
+
+
+class TestProviderKeyShapes:
+    """Regression: hyphenated provider keys and quoted key=value forms.
+
+    `sk-[0-9A-Za-z]{16,}` stopped at the first hyphen, so Anthropic
+    ("sk-ant-api03-...") and OpenAI project ("sk-proj-...") keys were passed
+    through mask_exception_message() unmasked into logs and HTTP error text.
+    """
+
+    # Built at runtime so no key-shaped literal trips secret scanners.
+    ANTHROPIC_KEY = "sk-" + "ant-api03-" + "Ab1_Cd2-" * 6 + "Zz9"
+    OPENAI_PROJECT_KEY = "sk-" + "proj-" + "Q1w2_E3r4-" * 5 + "T5y6"
+
+    def test_anthropic_key_is_masked(self):
+        msg = f"AuthenticationError: invalid x-api-key {self.ANTHROPIC_KEY}"
+        masked = mask_string(msg)
+        assert self.ANTHROPIC_KEY not in masked
+        assert "ant-api03-Ab1" not in masked
+        assert masked.startswith("AuthenticationError: invalid x-api-key ")
+
+    def test_openai_project_key_is_masked(self):
+        masked = mask_exception_message(
+            ValueError(f"Incorrect API key provided: {self.OPENAI_PROJECT_KEY}.")
+        )
+        assert self.OPENAI_PROJECT_KEY not in masked
+        assert "proj-Q1w2" not in masked
+
+    def test_plain_openai_key_still_masked(self):
+        key = "sk-" + "1234567890abcdefghijklmnop"
+        assert key not in mask_string(f"key {key} rejected")
+
+    def test_hyphenated_words_are_not_over_masked(self):
+        # "sk-" inside an ordinary word must not trigger key masking now that
+        # hyphens are allowed in the key body.
+        text = "used a risk-adjusted-regression-model and a task-specific-pipeline"
+        assert mask_string(text) == text
+
+    @pytest.mark.parametrize(
+        "template",
+        [
+            'api_key="{v}"',
+            "api_key='{v}'",
+            '{{"api_key": "{v}"}}',
+            "token={v}",
+        ],
+    )
+    def test_quoted_and_json_key_value_forms_are_masked(self, template):
+        value = "abcDEF123/ghiJKL456+mnoPQR789=="
+        masked = mask_string(template.format(v=value))
+        assert value not in masked
+        # Not even the leading part of a base64-ish value survives.
+        assert "abcDEF123/" not in masked

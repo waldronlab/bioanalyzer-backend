@@ -313,6 +313,91 @@ class TestContextualSummarizationService:
         assert isinstance(summaries, list)
 
 
+class TestLLMErrorResponses:
+    """Regression: LLMProviderManager.chat() returns errors as text instead of
+    raising. That text was used as the chunk summary, cached on disk with no
+    TTL, and fed to the extractor as paper text, so one outage poisoned the
+    paper's v2 results permanently.
+    """
+
+    ERROR_RESPONSE = {
+        "text": "Error: litellm.RateLimitError: 429 quota exceeded",
+        "confidence": 0.0,
+        "error": "litellm.RateLimitError: 429 quota exceeded",
+    }
+
+    @pytest.mark.asyncio
+    async def test_error_response_is_not_used_as_summary(
+        self, summarization_service, sample_chunks
+    ):
+        summarization_service.summary_llm.chat = AsyncMock(
+            return_value=self.ERROR_RESPONSE
+        )
+        summary = await summarization_service.summarize_chunk(
+            sample_chunks[0], query="host species"
+        )
+        assert "Error:" not in summary.summary
+        assert "RateLimitError" not in summary.summary
+        # Falls back to the chunk's own sentences.
+        assert "participants" in summary.summary
+
+    @pytest.mark.asyncio
+    async def test_error_response_is_not_cached(
+        self, summarization_service, sample_chunks
+    ):
+        summarization_service.summary_llm.chat = AsyncMock(
+            return_value=self.ERROR_RESPONSE
+        )
+        await summarization_service.summarize_chunk(
+            sample_chunks[0], query="host species"
+        )
+        assert list(summarization_service.cache_dir.glob("*.json")) == []
+
+    @pytest.mark.asyncio
+    async def test_recovered_provider_is_used_after_an_outage(
+        self, summarization_service, sample_chunks
+    ):
+        summarization_service.summary_llm.chat = AsyncMock(
+            return_value=self.ERROR_RESPONSE
+        )
+        await summarization_service.summarize_chunk(
+            sample_chunks[0], query="host species"
+        )
+        summarization_service.summary_llm.chat = AsyncMock(
+            return_value={"text": "Adults with IBD were studied.", "confidence": 0.8}
+        )
+        summary = await summarization_service.summarize_chunk(
+            sample_chunks[0], query="host species"
+        )
+        assert summary.summary == "Adults with IBD were studied."
+
+    @pytest.mark.asyncio
+    async def test_previously_poisoned_cache_entry_is_ignored(
+        self, summarization_service, sample_chunks
+    ):
+        import json
+
+        chunk = sample_chunks[0]
+        key = summarization_service._get_cache_key(chunk.text, "host species", "medium")
+        (summarization_service.cache_dir / f"{key}.json").write_text(
+            json.dumps(
+                {
+                    "summary": "Error: litellm.RateLimitError: 429",
+                    "relevance_score": 0.0,
+                    "key_points": [],
+                    "confidence": 0.0,
+                }
+            )
+        )
+        summarization_service.summary_llm.chat = AsyncMock(
+            return_value={"text": "Adults with IBD were studied.", "confidence": 0.8}
+        )
+        summary = await summarization_service.summarize_chunk(
+            chunk, query="host species"
+        )
+        assert summary.summary == "Adults with IBD were studied."
+
+
 class TestChunkSummary:
     """Test ChunkSummary dataclass."""
 

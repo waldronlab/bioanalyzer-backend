@@ -51,8 +51,16 @@ def assert_public_url(url: str) -> None:
 
     for *_rest, sockaddr in addr_info:
         ip = ipaddress.ip_address(sockaddr[0])
+        # ::ffff:a.b.c.d is judged by its embedded IPv4 address.
+        mapped = getattr(ip, "ipv4_mapped", None)
+        if mapped is not None:
+            ip = mapped
         if (
-            ip.is_private
+            # `is_global` catches ranges the explicit checks below miss, e.g.
+            # carrier-grade NAT 100.64.0.0/10 (is_private is False for it),
+            # which hosts some cloud metadata services and VPN/tailnet peers.
+            not ip.is_global
+            or ip.is_private
             or ip.is_loopback
             or ip.is_link_local
             or ip.is_multicast

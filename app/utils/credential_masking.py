@@ -67,7 +67,13 @@ def mask_string(text: str, show_last: int = 4) -> str:
     # 1. Explicit API key formats
     explicit_patterns = [
         r"(AIza[0-9A-Za-z\-_]{15,})",
-        r"(sk-[0-9A-Za-z]{16,})",  # longer OpenAI keys
+        # OpenAI ("sk-...", "sk-proj-...") and Anthropic ("sk-ant-api03-...")
+        # keys. Hyphens/underscores are part of the key: the old
+        # `sk-[0-9A-Za-z]{16,}` stopped at the first hyphen, so "sk-ant-..."
+        # and "sk-proj-..." keys were not masked at all. The lookbehind keeps
+        # ordinary words such as "risk-adjusted-regression-model" from being
+        # masked now that hyphens are allowed.
+        r"(?<![A-Za-z0-9_\-])(sk-[0-9A-Za-z_\-]{16,})",
     ]
 
     for pattern in explicit_patterns:
@@ -86,9 +92,13 @@ def mask_string(text: str, show_last: int = 4) -> str:
         flags=re.IGNORECASE,
     )
 
-    # 3. key=value or key: value patterns
+    # 3. key=value or key: value patterns, including quoted/JSON forms
+    # (`api_key="..."`, `"api_key": "..."`) and base64-style values
+    # (`token=abc/def+ghi==`), which the unquoted alnum-only pattern missed.
     for key in API_KEY_ENV_VARS:
-        pattern = rf"({re.escape(key)}\s*[:=]\s*)([A-Za-z0-9\-\._]+)"
+        pattern = (
+            rf"({re.escape(key)}[\"']?\s*[:=]\s*[\"']?)" r"([A-Za-z0-9\-\._~+/]+=*)"
+        )
         masked = re.sub(
             pattern,
             lambda m: m.group(1) + mask_credential(m.group(2), show_last),

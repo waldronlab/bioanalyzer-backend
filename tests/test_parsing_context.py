@@ -148,3 +148,50 @@ def test_labelled_text_uses_new_methods_headings():
     sections = _parse_pmc_sections(text)
     assert sections["METHODS"] == "Forty adults were recruited."
     assert sections["RESULTS"] == "Alpha diversity fell."
+
+
+class TestUnsectionedPMCBody:
+    """Regression: PMC bodies without titled <sec> blocks reached the model
+    truncated to ~1,000 characters.
+
+    data_retrieval._body_section_blocks() labels untitled sections and loose
+    <body> paragraphs "Full Text:"; that label matched no section pattern, so
+    it was classified OTHER (1,000-char budget) instead of FULL_TEXT (20,000).
+    """
+
+    def _retriever_output(self, body: str) -> str:
+        # Same shape as PubMedRetriever._get_pmc_fulltext_by_id() output.
+        return "\n\n".join(
+            [
+                "Title: Gut microbiota in a short report",
+                "Abstract: We studied the gut microbiome.",
+                f"Full Text: {body}",
+            ]
+        )
+
+    def test_full_text_label_is_classified_full_text(self):
+        assert _classify_section_title("Full Text") == "FULL_TEXT"
+        assert _classify_section_title("full text") == "FULL_TEXT"
+
+    def test_late_methods_sentence_reaches_the_model(self):
+        filler = "Background on the gut microbiome and host health. " * 60
+        body = filler + "Sample size was 40 patients sequenced by 16S rRNA."
+        assert len(body) > 3_000
+        context = prepare_analysis_context(
+            "We studied the gut microbiome.", self._retriever_output(body)
+        )
+        assert "Sample size was 40 patients" in context
+        assert "FULL_TEXT:" in context
+
+    def test_titled_sections_still_use_their_own_budgets(self):
+        text = "\n\n".join(
+            [
+                "Methods: Forty adults were recruited.",
+                "Results: Alpha diversity fell.",
+                "Full Text: Loose paragraph text.",
+            ]
+        )
+        sections = _parse_pmc_sections(text)
+        assert sections["METHODS"] == "Forty adults were recruited."
+        assert sections["RESULTS"] == "Alpha diversity fell."
+        assert sections["FULL_TEXT"] == "Loose paragraph text."

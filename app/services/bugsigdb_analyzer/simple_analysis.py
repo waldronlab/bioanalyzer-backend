@@ -169,6 +169,17 @@ async def analyze_paper_simple(
                     "Cached result for PMID %s has all essential fields ABSENT; recomputing",
                     pmid,
                 )
+            elif cached_analysis.get("extraction_source") == SOURCE_HEURISTIC:
+                # A regex-fallback result is what an LLM outage produced, not
+                # an answer. Rows written before heuristic results stopped
+                # being cached (below) would otherwise be served for the full
+                # cache lifetime. Recompute; keep it as the fallback.
+                low_quality_cached = cached_analysis
+                logger.info(
+                    "Cached result for PMID %s came from the heuristic fallback; "
+                    "recomputing",
+                    pmid,
+                )
             else:
                 logger.info("Returning cached analysis for PMID %s", pmid)
                 return cached_analysis
@@ -274,6 +285,13 @@ async def analyze_paper_simple(
         )
 
         # ── Cache result ───────────────────────────────────────────────────
+        # Only an LLM answer is cached. A heuristic result means the LLM
+        # failed (outage, rate limit, timeout); caching it served regex-quality
+        # fields for CACHE_VALIDITY_HOURS after the provider recovered, and
+        # overwrote any earlier good row for this PMID.
+        if extraction_source != SOURCE_LLM:
+            logger.info("Not caching heuristic-fallback result for PMID %s", pmid)
+            return result
         try:
             cache_manager.store_analysis_result(
                 pmid=pmid,

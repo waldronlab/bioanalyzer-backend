@@ -28,6 +28,7 @@ from .field_extraction import (
 from .parsing import build_analysis_text
 from .simple_analysis import (
     SOURCE_HEURISTIC,
+    SOURCE_LLM,
     _extract_payload_with_retry,
     _heuristic_payload,
 )
@@ -229,6 +230,12 @@ async def analyze_paper_with_rag(
             extraction_source,
         )
 
+        # Only an LLM answer is cached (see simple_analysis.py): the v1 and
+        # v2 pipelines share one cache row per PMID, so a heuristic v2 result
+        # would also replace a good v1 row.
+        if extraction_source != SOURCE_LLM:
+            logger.info("Not caching heuristic-fallback RAG result for PMID %s", pmid)
+            return result
         try:
             cache_manager.store_analysis_result(
                 pmid=pmid,
