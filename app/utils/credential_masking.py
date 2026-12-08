@@ -5,6 +5,7 @@ Safely masks API keys, tokens, and secrets without over-masking
 scientific identifiers or normal text.
 """
 
+import os
 import re
 from typing import Optional, Iterable, Any, Dict
 
@@ -28,6 +29,34 @@ API_KEY_ENV_VARS: set[str] = {
     "passwd",
     "pwd",
 }
+
+
+# Environment variables holding this server's own secrets. Their values are
+# masked wherever they appear, whatever the surrounding text looks like: a
+# key echoed back without a "key=" label (e.g. in a provider's error message,
+# or one of the API keys clients send in X-API-Key) has no pattern to match.
+SECRET_ENV_VARS = (
+    "BIOANALYZER_API_KEYS",
+    "BIOANALYZER_API_KEY",
+    "GEMINI_API_KEY",
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "NCBI_API_KEY",
+)
+
+# Shorter values are too likely to occur in ordinary text to mask literally.
+_MIN_LITERAL_SECRET_LENGTH = 8
+
+
+def _configured_secret_values() -> list:
+    values = set()
+    for name in SECRET_ENV_VARS:
+        for part in os.environ.get(name, "").split(","):
+            part = part.strip()
+            if len(part) >= _MIN_LITERAL_SECRET_LENGTH:
+                values.add(part)
+    # Longest first, so a key that contains another is masked whole.
+    return sorted(values, key=len, reverse=True)
 
 
 def mask_credential(value: Optional[str], show_last: int = 4) -> str:
@@ -63,6 +92,11 @@ def mask_string(text: str, show_last: int = 4) -> str:
         return str(text) if text is not None else ""
 
     masked = text
+
+    # 0. This server's configured secrets, verbatim.
+    for secret in _configured_secret_values():
+        if secret in masked:
+            masked = masked.replace(secret, mask_credential(secret, show_last))
 
     # 1. Explicit API key formats
     explicit_patterns = [

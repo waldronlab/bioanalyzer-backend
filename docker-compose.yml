@@ -36,7 +36,10 @@ services:
       LLM_TEMPERATURE: "${LLM_TEMPERATURE:-0}"
       LLM_SEED: "${LLM_SEED:-0}"
     ports:
-      - "8000:8000"
+      # Every interface by default (as before), so the API is reachable from
+      # other machines too. BIOANALYZER_BIND_ADDRESS=127.0.0.1 in .env keeps it
+      # on this machine; the CLI only needs localhost.
+      - "${BIOANALYZER_BIND_ADDRESS:-0.0.0.0}:${BIOANALYZER_PORT:-8000}:8000"
     volumes:
       - ./cache:/app/cache
       - ./logs:/app/logs
@@ -61,12 +64,12 @@ services:
   # and SQLite-backed respectively — see app/api/middleware/rate_limit.py
   # and app/services/cache_manager.py). Provisioned for future production
   # use only; the app service does not depend on it to start.
+  # No host port: it had no password and was published on every interface.
+  # Containers on bioanalyzer-net still reach it as redis:6379.
   redis:
     image: redis:7-alpine
     container_name: bioanalyzer-redis
     command: ["redis-server", "--appendonly", "yes"]
-    ports:
-      - "6379:6379"
     volumes:
       - redis-data:/data
     healthcheck:

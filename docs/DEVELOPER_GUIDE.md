@@ -106,6 +106,213 @@ Routers have their own exception handling only when they bypass
 try/except inside a service function still needs its own call before the
 masked-or-not text gets logged or stored (e.g. in `job_store`).
 
+## Analysis cache
+
+`app/services/cache_manager.py` keeps one SQLite row per PMID in
+`analysis_cache` (`cache/analysis_cache.db`). The rules for what is stored and
+for how long live in `app/services/bugsigdb_analyzer/cache_policy.py`:
+
+- Only LLM answers are cached; regex-fallback ("heuristic") results never are.
+- A result made from the abstract alone because the PMC full-text fetch failed
+  (timeout, NCBI error, unparsable XML) is cached with
+  `metadata.full_text_status = "failed"` and the cause in
+  `metadata.full_text_error`. It is reused for `INCOMPLETE_CACHE_VALIDITY_HOURS`
+  (default 1) instead of `CACHE_VALIDITY_HOURS` (default 24), then recomputed;
+  a later full-text result replaces it. It never replaces a fresh full-text
+  row. Papers that are not in PMC, or runs with `USE_FULLTEXT=0`, are complete.
+- The status is recorded only in the row's `metadata` column. The result
+  returned by the API and written to the curator CSV is unchanged.
+- Rows written before the status existed have none and count as complete.
+
+### Known limitation: the cache key is the PMID alone
+
+The v1 (`/api/v1/analyze`) and v2 (`/api/v2/analyze`) pipelines, and every
+LLM model, read and write the same row. v2 never reads the cache, but it
+overwrites the row, so a v1 request within the TTL may be answered with a v2
+(RAG) result or one made by a different model. `refresh=true` on v1 bypasses
+the cache.
+
+Changing the key needs a migration. It has not been done, because:
+
+- `pmid` is the table's `PRIMARY KEY`, and `INSERT OR REPLACE` relies on it;
+- `cache/analysis_cache.db` sits on a bind mount shared by containers that may
+  run different versions during a rollout; and
+- `tests/test_integration.py` and `tests/test_cache_manager.py` pin the
+  current interface.
+
+A safe migration would be: add a new table keyed by
+`(pmid, pipeline, model)`; write to it while still reading the old table as a
+fallback for one TTL (24 h); then stop reading the old table. No in-place
+`ALTER` of `analysis_cache`, so an older container keeps working on the old
+table throughout.
+
+## Daily curator pipeline state
+
+`scripts/curator_daily_pipeline.py` (run daily by
+`.github/workflows/curator-daily-update.yml`) records its progress in the
+state file (`--state-file`, `data/curator_analyzed_pmids.json` in the
+workflow). The keys are described at the top of the script. In short:
+
+- A PMID is added to `analyzed_pmids` only after its row has been written to
+  the output CSV.
+- `pending_pmids` is written before any analysis starts. A run that is
+  killed leaves its PMIDs there, and the next run analyses them first.
+- Failed PMIDs (`failed_attempts`, `failed_at`) and parked ones (`given_up`)
+  are retried from the state file whether or not the PubMed search still
+  returns them. Before, a PMID was retried only if the search returned it
+  again, so a paper that failed and then aged out of the search window was
+  never analysed.
+- Retry policy flags (defaults in brackets):
+  - `--retry-interval-hours` [0, i.e. the next run]
+  - `--max-failed-runs` [3]: failures before a PMID is parked
+  - `--give-up-cooldown-days` [30]: wait before a parked PMID is tried again
+  - `--max-retries-per-run` [100]
+  - `--no-retry-failed`: turns retrying from the state file off
+- An HTTP 400 means the API rejected the PMID itself. It goes to
+  `invalid_pmids` and is retried only with `--no-skip-analyzed`.
+- The file is replaced atomically: written to a temporary file, then renamed.
+- Both files are written atomically (temporary file, then rename), so a
+  killed run never leaves a half-written file.
+- `--max-pmids-per-run` and `--max-runtime-minutes` bound a run. PMIDs they
+  leave over stay pending and go first next time; they never count as
+  failures. The workflow stops starting papers after 85 minutes, before its
+  100-minute step timeout, so a slow day still publishes what it did.
+
+What the workflow commits after the pipeline step:
+
+| Pipeline step | Commits |
+|---|---|
+| succeeded | CSV and state ("daily curator predictions update") |
+| failed or timed out, CSV untouched | state only ("record curator pipeline state after a failed run"), so failures and pending PMIDs carry over |
+| failed or timed out after writing the CSV | nothing (warning in the log) |
+| skipped, run cancelled, or job timed out | nothing (the step doesn't run) |
+| manual run with **publish** off | nothing; the files are in the run's `curator-output-<run id>` artifact |
+
+So curator-desk, which publishes the CSV from `main`, only ever sees a CSV
+from a successful run.
+
+The workflow only analyses anything when the repository secrets
+`GEMINI_API_KEY` and `NCBI_API_KEY` (and ideally `BIOANALYZER_EMAIL`) are
+set; otherwise `check-secrets` skips the job. As of 2026-12-08 they were not
+set, so every scheduled run had skipped it.
+
+Workflow safety properties (pinned by `tests/test_deployment_config.py`):
+
+- The workflow token is read-only; only `analyze-and-publish` can write.
+- Secrets reach only the steps that use them (API start, pipeline), never
+  `pip install`.
+- The checkout doesn't keep the token; only the commit step uses it.
+- The pipeline step's 100-minute timeout fires before the job's 120, so a
+  hung run still reaches the commit step. A cancelled run or a job-level
+  timeout skips the commit.
+- Runs never overlap (`concurrency`).
+- A rebase conflict on `main` fails the commit step without pushing; that
+  day's state is lost, and the next run starts from the last committed one.
+- It pushes only to the branch the run started on (`HEAD:$GITHUB_REF_NAME`),
+  and refuses runs started on a tag.
+- `notify-curator-desk.yml` rebuilds curator-desk only after successful runs
+  on the default branch. That condition is read from the copy on `main`, so
+  it applies once this change is merged.
+- Manual inputs are checked before anything is installed: `max_results` must
+  be 1-500 (the discovery query matches about 60,000 papers),
+  `max_pmids` a whole number.
+- Actions are pinned to full commit SHAs (the commit each version tag pointed
+  to on 2026-12-08); dependencies are pinned by `requirements.lock.txt`.
+
+### Testing the daily workflow
+
+The job needs repository secrets `GEMINI_API_KEY` and `NCBI_API_KEY`
+(optionally `BIOANALYZER_EMAIL`). Until they exist, every run skips it.
+Then, with this workflow on a branch (it must also exist on the default
+branch for **Run workflow** to be offered; `main` has the older copy, which
+is enough, since the run uses the branch's version):
+
+1. Create a test branch from this branch: `git switch -c curator-workflow-test`,
+   then `git push -u origin curator-workflow-test`.
+2. **Dry run.** Actions → *Curator Desk daily update* → *Run workflow*.
+   Pick the test branch, `max_results` 5, `max_pmids` 2, and untick
+   **publish**. Or: `gh workflow run curator-daily-update.yml --ref
+   curator-workflow-test -f max_results=5 -f max_pmids=2 -f publish=false`.
+   Check that it succeeds, the log shows 2 papers analysed, and the
+   `curator-output-<run id>` artifact holds a CSV with 2 rows and a state
+   file. Nothing is pushed.
+3. **Publishing run on the test branch.** The same with **publish** ticked.
+   The bot's commit lands on `curator-workflow-test`, never on `main`.
+   Check the commit's two files. (While the old `notify-curator-desk.yml` is
+   on `main`, a successful run on any branch triggers a curator-desk
+   rebuild. It rebuilds from `main`, so nothing it publishes changes.)
+4. **Failure path (optional).** On the test branch only, change the
+   pipeline step's `run:` to end with `exit 1`, push, and run with
+   **publish** ticked. The commit step should commit only
+   `data/curator_analyzed_pmids.json`, with the "after a failed run"
+   message, and leave the CSV alone. (Don't break the repository secrets to
+   force a failure: they are shared with the 03:00 UTC scheduled run.)
+5. Delete the test branch. The first scheduled run on `main` then analyses
+   up to 50 papers. There is no backlog: no state file exists on `main` yet.
+
+Not testable locally, so confirmed only by such a run:
+
+- the token header on the actual push;
+- how GitHub reports a step-level timeout in `steps.pipeline.outcome`;
+- real runtime and Gemini/NCBI rate limits.
+
+## Dependency versions
+
+`requirements.txt` lists what the project needs. `requirements.lock.txt`
+pins every package that list resolves to, dependencies of dependencies
+included, at the versions the test suite was verified with. The Dockerfile
+and the daily workflow install with both:
+
+```bash
+pip install -r requirements.txt -c requirements.lock.txt
+```
+
+Without the lock, every build resolved afresh: versions changed from build
+to build, and on 2026-12-07 pip spent about 2.5 hours backtracking. To change
+a dependency:
+
+1. Edit `requirements.txt`.
+2. Build an image without the lock (drop `-c requirements.lock.txt` locally)
+   and run the full test suite in it.
+3. Regenerate the lock from that image: `pip freeze` in the container, minus
+   the project itself and tools not pulled in by `requirements.txt`, plus
+   setuptools. A `pip install --dry-run --report` against
+   `requirements.txt -c <freeze>` lists exactly what to keep.
+
+CI (`ci.yml`) still installs from `pyproject.toml` without the lock.
+
+## Multiple workers
+
+`scripts/main.py` starts `UVICORN_WORKERS` processes (default 1). Three
+things live in each process's memory:
+
+- `/analyze-url` jobs (`job_store`);
+- the URL-analysis concurrency limit;
+- the rate-limit counters.
+
+Checked with two workers (2026-12-08):
+
+| Question | Answer with N workers |
+|---|---|
+| Can the job limit be exceeded? | Yes: up to N × `URL_ANALYSIS_MAX_CONCURRENT_JOBS` (4 accepted against a limit of 2 with N = 2). |
+| Can clients bypass the rate limit? | Partly: a client gets up to N × the limit (20 of 40 requests passed a 10/min limit with N = 2). |
+| Can job records conflict? | No: IDs are random UUIDs. But `/analysis-status` and `/analysis-result` return 404 when the request reaches a worker other than the one running the job. |
+
+A single worker is enough for this service, which waits on NCBI and LLM APIs
+rather than CPU, so no shared coordination is needed and none is
+implemented. If more workers are ever needed:
+
+- **Rate limiting:** enforce it in the reverse proxy (nginx `limit_req` on
+  `$binary_remote_addr`), which sees every request. No application change.
+- **Jobs:** keep them in a SQLite table in `cache/` (the cache already uses
+  SQLite in WAL mode), with the concurrency check as one
+  `BEGIN IMMEDIATE … COUNT … INSERT` transaction. Status lookups then work from
+  any worker.
+
+Redis would also work, but the app doesn't use it today. It would add a
+required service, a password, persistence and backups for state that is
+fine to lose on restart, so it isn't recommended for this.
+
 ## Test conventions
 
 - Tests mock external calls (PubMed, LLM providers) - there's no live

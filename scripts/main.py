@@ -21,6 +21,19 @@ except SyntaxError as e:
     print(f"Syntax error in application code: {e}")
     traceback.print_exc()
     sys.exit(1)
+except Exception as e:
+    # Missing API keys in production (app/api/security.py): a configuration
+    # problem, not a bug, so one clear line instead of a traceback on every
+    # container restart. 78 = EX_CONFIG; `docker ps` shows "Restarting (78)".
+    if type(e).__name__ == "AuthConfigurationError":
+        print(f"ERROR: {e}", file=sys.stderr)
+        print(
+            "See docs/SETUP_GUIDE.md, 'API keys'. Generate a key with: "
+            'python -c "import secrets; print(secrets.token_urlsafe(32))"',
+            file=sys.stderr,
+        )
+        sys.exit(78)
+    raise
 
 
 def _should_reload(args: argparse.Namespace) -> bool:

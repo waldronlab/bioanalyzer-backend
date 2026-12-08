@@ -331,7 +331,33 @@ class UnifiedQA:
     async def analyze_image(
         self, image_url: str, prompt: str, model: Optional[str] = None
     ) -> str:
-        """Analyze an image using visual LLM capabilities."""
+        """Analyze an image using visual LLM capabilities.
+
+        A remote image is downloaded here first, over a connection that can
+        only reach public addresses, and passed on as a ``data:`` URL. None
+        of the branches below fetches a remote URL itself: LiteLLM (both the
+        provider-manager and Paper-QA branches) downloads image URLs inside
+        this process for Gemini and Anthropic with no address checks, and
+        the Gemini fallback checked the address and then connected with a
+        second DNS lookup (DNS rebinding).
+        """
+        if not image_url.startswith("data:"):
+            from app.utils.url_safety import fetch_image_as_data_url
+
+            try:
+                image_url = await fetch_image_as_data_url(image_url)
+            except Exception as fetch_exc:
+                logger.warning(
+                    "Image not fetched for analysis: %s",
+                    mask_exception_message(fetch_exc),
+                )
+                # Same "Error analyzing image:" prefix as the other failure
+                # paths, which callers check for; no address details.
+                return (
+                    "Error analyzing image: unable to download it. The URL must "
+                    "be a public http(s) image."
+                )
+
         if self.llm_manager:
             try:
                 if model:
@@ -398,7 +424,6 @@ class UnifiedQA:
             # Fallback: direct Gemini vision model
             import google.generativeai as genai
             from PIL import Image
-            from app.utils.url_safety import safe_requests_get
             from io import BytesIO
             import base64
 
@@ -415,28 +440,10 @@ class UnifiedQA:
                     "Check GEMINI_API_KEY and network connectivity."
                 )
 
-            # Handle data URLs vs remote URLs
-            if image_url.startswith("data:"):
-                # Extract base64 data
-                header, data = image_url.split(",", 1)
-                image_data = base64.b64decode(data)
-                image = Image.open(BytesIO(image_data))
-            else:
-                # Download image with a bounded timeout
-                try:
-                    response = safe_requests_get(image_url, timeout=10)
-                    response.raise_for_status()
-                except Exception as req_exc:
-                    logger.error(
-                        "Error downloading image %s: %s",
-                        image_url,
-                        mask_exception_message(req_exc),
-                    )
-                    return (
-                        "Unable to download image for analysis. "
-                        "Check that the URL is reachable from the backend."
-                    )
-                image = Image.open(BytesIO(response.content))
+            # Always a data URL by now (remote images were fetched above).
+            header, data = image_url.split(",", 1)
+            image_data = base64.b64decode(data)
+            image = Image.open(BytesIO(image_data))
 
             vision_model_name = model or "gemini-2.0-flash"
             vision_model = genai.GenerativeModel(vision_model_name)

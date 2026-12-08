@@ -13,6 +13,7 @@ import app.services.bugsigdb_analyzer as _pkg
 from app.utils.credential_masking import mask_exception_message
 from app.utils.config import ANALYSIS_TIMEOUT, GEMINI_API_KEY, INCLUDE_INDEX_TERMS
 
+from . import cache_policy
 from .condition_disambiguation import disambiguate_condition
 from .constants import _current_timestamp
 from .field_extraction import (
@@ -236,16 +237,27 @@ async def analyze_paper_with_rag(
         if extraction_source != SOURCE_LLM:
             logger.info("Not caching heuristic-fallback RAG result for PMID %s", pmid)
             return result
+        cache_metadata = {
+            "title": title,
+            "journal": texts.get("journal", ""),
+            "publication_date": texts.get("publication_date", ""),
+            "authors": texts.get("authors", []),
+            **cache_policy.coverage_metadata(texts),
+        }
+        # An abstract-only result (full-text fetch failed) must not replace a
+        # fresh full-text row, which v1 would then serve (see cache_policy).
+        if not cache_policy.should_store(cache_manager, pmid, cache_metadata):
+            logger.info(
+                "Not replacing the cached full-text result for PMID %s with an "
+                "abstract-only RAG result",
+                pmid,
+            )
+            return result
         try:
             cache_manager.store_analysis_result(
                 pmid=pmid,
                 analysis_data=result,
-                metadata={
-                    "title": title,
-                    "journal": texts.get("journal", ""),
-                    "publication_date": texts.get("publication_date", ""),
-                    "authors": texts.get("authors", []),
-                },
+                metadata=cache_metadata,
                 source=model_label,
                 confidence=_avg_confidence(field_results),
             )
