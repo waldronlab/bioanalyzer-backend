@@ -121,9 +121,6 @@ def _render_table(results: List[Dict[str, Any]]) -> str:
                 lines.append(
                     "   ⚠ UNGROUNDED — no ontology mapping, needs curator review"
                 )
-            # A stated method with no BugSigDB value is left blank (see
-            # app.normalization.sequencing_type); show the paper's own
-            # wording so the blank isn't mistaken for "nothing found".
             if (
                 key == "sequencing_type"
                 and fd.get("status") == "PARTIALLY_PRESENT"
@@ -166,11 +163,6 @@ def _render_detailed_csv(results: List[Dict[str, Any]]) -> str:
 def _render_curator_desk_csv(
     results: List[Dict[str, Any]], *, include_header: bool = True
 ) -> str:
-    # Simplified curator-desk schema (per Levi Waldron review): plain value +
-    # ontology ID per mapped field, no Status/Mapping-Confidence/Priority
-    # columns. The *_Ontology_Candidates columns are curator-picker metadata,
-    # not meant to be read as a visible table column (curator_table_r hides
-    # them from DISPLAY_COLUMNS but uses them to populate a mapping picker).
     columns = [
         "PMID",
         "Year",
@@ -189,10 +181,6 @@ def _render_curator_desk_csv(
         "Sequencing Type",
         "Differential Abundance",
         "In bsgdb",
-        # Appended, not interleaved: keeps every existing column's index
-        # stable for curator_table_r (separate repo) consumers. Explicit
-        # "none" (not blank) so an ungrounded field is visibly distinct
-        # from a field with nothing extracted at all.
         "Host Species Mapping Tier",
         "Body Site Mapping Tier",
         "Condition Mapping Tier",
