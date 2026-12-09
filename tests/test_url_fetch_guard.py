@@ -76,3 +76,46 @@ def test_every_image_llm_call_fetches_remote_images_itself(path, name, source):
     assert (
         0 <= fetch < llm
     ), f"{path}:{name} must fetch remote images before the LLM call"
+
+
+# --------------------------------------------------------------------------- #
+# The dependency-review exception for litellm rests on this
+# --------------------------------------------------------------------------- #
+
+
+def test_litellm_proxy_server_is_not_used():
+    """.github/workflows/dependency-review.yml allows two litellm advisories
+    because they only affect LiteLLM's proxy server, which this app must not
+    import or run. If this fails, remove that exception and upgrade litellm."""
+    import re
+
+    pattern = re.compile(
+        r"litellm\.proxy|from litellm import proxy|litellm --(port|config)"
+    )
+    users = [
+        str(p.relative_to(ROOT))
+        for p in SOURCES
+        + [
+            ROOT / "Dockerfile",
+            ROOT / "docker-compose.yml",
+            ROOT / "docker-compose.prod.yml",
+        ]
+        if pattern.search(p.read_text("utf-8"))
+    ]
+    assert users == []
+
+
+def test_dependency_review_exception_is_exactly_the_two_proxy_advisories():
+    import yaml
+
+    wf = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / "dependency-review.yml").read_text("utf-8")
+    )
+    step = [
+        s
+        for s in wf["jobs"]["dependency-review"]["steps"]
+        if s.get("name") == "Dependency Review"
+    ][0]
+    allowed = {g.strip() for g in step["with"]["allow-ghsas"].split(",")}
+    assert allowed == {"GHSA-g5ff-637f-6q2m", "GHSA-7hp6-4w63-5g45"}
+    assert step["with"]["fail-on-severity"] == "high"

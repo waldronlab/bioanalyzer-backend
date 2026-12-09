@@ -30,3 +30,16 @@ jobs:
         with:
           fail-on-severity: high
           comment-summary-in-pr: always
+          # Documented exception (2026-12-09), nothing else is allowed:
+          # both advisories are in LiteLLM's *proxy server*
+          # (/utils/transform_request, proxy admin session tokens), which
+          # BioAnalyzer neither runs nor imports; it uses litellm as a
+          # library only (tests/test_url_fetch_guard.py fails if app code
+          # imports litellm.proxy). Every litellm version requirements.txt
+          # allows (<1.98.0, a Python 3.10 import bug) is affected, and the
+          # first clean one (1.100.4) needs fhlmi, Paper-QA's LLM layer,
+          # downgraded from 1.11 to 0.45. Remove these two lines when
+          # requirements.lock.txt moves to litellm >= 1.100.4.
+          #   GHSA-g5ff-637f-6q2m: litellm < 1.95.0, proxy file read
+          #   GHSA-7hp6-4w63-5g45: litellm 1.91.0-1.100.3, proxy privilege escalation
+          allow-ghsas: GHSA-g5ff-637f-6q2m, GHSA-7hp6-4w63-5g45

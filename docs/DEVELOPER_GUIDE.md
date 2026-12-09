@@ -281,6 +281,23 @@ a dependency:
 
 CI (`ci.yml`) still installs from `pyproject.toml` without the lock.
 
+**Dependency-review exception for litellm.** The lock pins litellm 1.84.1.
+Every version `requirements.txt` allows (`<1.98.0`, because 1.98.0 broke
+`import litellm` on Python 3.10) has one of two high-severity advisories:
+
+- GHSA-g5ff-637f-6q2m: below 1.95.0;
+- GHSA-7hp6-4w63-5g45: 1.91.0 to 1.100.3.
+
+Both are in LiteLLM's proxy server, which BioAnalyzer neither runs nor
+imports (it uses litellm as a library). So `dependency-review.yml` allows
+exactly those two IDs, and still fails on anything else.
+
+The first clean release, 1.100.4, can't be adopted alone: it forces `fhlmi`
+(Paper-QA's LLM layer) down from 1.11 to 0.45 and `python-dateutil` from
+4.0 to 2.9. When moving the lock to litellm >= 1.100.4, remove the
+exception. `tests/test_url_fetch_guard.py` fails if app code starts using
+`litellm.proxy`.
+
 ## Multiple workers
 
 `scripts/main.py` starts `UVICORN_WORKERS` processes (default 1). Three
