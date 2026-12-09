@@ -96,6 +96,24 @@ _ANCHORED_NUMBER_RE = re.compile(
 # A bare 4-digit number in this range is more likely a publication year than
 # a sample size when nothing anchors it to a sample-related noun.
 _LIKELY_YEAR_RE = re.compile(r"^(19|20)\d{2}$")
+_PLAIN_INTEGER_RE = re.compile(r"\d{1,3}(?:,\d{3})+|\d+")
+_PERCENT_RE = re.compile(r"%|\bper\s*cent\b|\bpercent", re.IGNORECASE)
+
+_NUMBER_WORD = (
+    r"(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
+    r"|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty"
+    r"|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)"
+)
+# A phrase that opens with a spelled-out count of a sample noun: "Sixty-eight
+# children were included: ... (n = 22)". Sentences can't start with digits,
+# so authors spell the total out there even when later numbers are digits.
+_LEADING_WORD_COUNT_RE = re.compile(
+    r"^\s*(?:a\s+total\s+of\s+|approximately\s+|about\s+)?"
+    rf"({_NUMBER_WORD}(?:[\s-]+(?:and[\s-]+)?{_NUMBER_WORD})*)"
+    r"\s+(?:[A-Za-z-]+\s+){0,2}?"
+    rf"(?:{_SAMPLE_NOUN})\b",
+    re.IGNORECASE,
+)
 
 
 def _resolve_ambiguous_count(value: str) -> NormalizedTerm | None:
@@ -148,22 +166,34 @@ def normalize_sample_size(raw_value: Any) -> NormalizedTerm:
         return NormalizedTerm.absent()
 
     value = str(raw_value).strip()
-    try:
-        parsed = int(value.replace(",", ""))
-        return NormalizedTerm(str(parsed), "", "PRESENT", 1.0)
-    except ValueError:
-        pass
+    # A bare integer, optionally with well-formed thousands separators.
+    # int(value.replace(",", "")) alone also accepted "1,2,3" as 123.
+    if _PLAIN_INTEGER_RE.fullmatch(value):
+        return NormalizedTerm(str(int(value.replace(",", ""))), "", "PRESENT", 1.0)
 
-    if w2n is not None:
-        try:
-            parsed = w2n.word_to_num(value)
-            return NormalizedTerm(str(int(parsed)), "", "PRESENT", 1.0)
-        except ValueError:
-            pass
-    else:
-        parsed = _simple_word_to_num(value)
+    # Word numbers ("ninety eight", "fifty dogs were studied"). Only for text
+    # with no digits and no percentage: word2number reads the first number
+    # words it finds and ignores everything else, so "two groups of 30"
+    # came out as 2 and "fifty percent" as 50, both at confidence 1.0. Text
+    # that does contain digits goes to _resolve_ambiguous_count's
+    # documented rules instead.
+    leading = _LEADING_WORD_COUNT_RE.match(value)
+    if leading and not _PERCENT_RE.search(leading.group(0)):
+        parsed = _simple_word_to_num(leading.group(1))
         if parsed is not None:
             return NormalizedTerm(str(parsed), "", "PRESENT", 1.0)
+
+    if not any(ch.isdigit() for ch in value) and not _PERCENT_RE.search(value):
+        if w2n is not None:
+            try:
+                parsed = w2n.word_to_num(value)
+                return NormalizedTerm(str(int(parsed)), "", "PRESENT", 1.0)
+            except ValueError:
+                pass
+        else:
+            parsed = _simple_word_to_num(value)
+            if parsed is not None:
+                return NormalizedTerm(str(parsed), "", "PRESENT", 1.0)
 
     resolved = _resolve_ambiguous_count(value)
     if resolved is not None:

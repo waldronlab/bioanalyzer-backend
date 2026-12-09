@@ -56,3 +56,43 @@ class TestGetCurrentTimestamp:
         # They might be the same due to precision, but should be valid
         assert isinstance(timestamp1, str)
         assert isinstance(timestamp2, str)
+
+
+# ---------------------------------------------------------------------------
+# validate_pmid: the gate between path/query PMIDs and NCBI + the cache key
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(not FASTAPI_AVAILABLE, reason="FastAPI not available")
+class TestValidatePmid:
+    @pytest.mark.parametrize(
+        "pmid,expected", [("12345678", "12345678"), (" 31 ", "31")]
+    )
+    def test_valid_pmids(self, pmid, expected):
+        from app.api.utils.api_utils import validate_pmid
+
+        assert validate_pmid(pmid) == expected
+
+    @pytest.mark.parametrize(
+        "pmid",
+        [
+            "",
+            "abc",
+            "123abc",
+            "12,34",
+            "1" * 21,
+            # Non-ASCII digits: str.isdigit() is True for these, so they used
+            # to pass validation and reach NCBI and the cache key as junk IDs.
+            "²",  # superscript two
+            "١٢٣",  # Arabic-Indic 123
+            "１２３",  # full-width 123
+        ],
+    )
+    def test_invalid_pmids_are_rejected_with_400(self, pmid):
+        from fastapi import HTTPException
+
+        from app.api.utils.api_utils import validate_pmid
+
+        with pytest.raises(HTTPException) as exc:
+            validate_pmid(pmid)
+        assert exc.value.status_code == 400

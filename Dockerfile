@@ -11,7 +11,7 @@ RUN apt-get update && apt-get install -y \
 RUN pip install --upgrade pip setuptools wheel
 
 # Copy dependency files first (better caching)
-COPY requirements.txt ./requirements.txt
+COPY requirements.txt requirements.lock.txt ./
 COPY pyproject.toml setup.py README.md ./
 
 # Install Python dependencies. --timeout/--retries: this layer resolves and
@@ -19,8 +19,10 @@ COPY pyproject.toml setup.py README.md ./
 # or lossy network pip's default 15s read-timeout can time out mid-download
 # and get misreported as an unrelated "no matching distribution" resolver
 # error rather than a plain network failure - these flags make it retry
-# instead of giving up.
-RUN pip install --no-cache-dir --timeout 120 --retries 10 -r requirements.txt
+# instead of giving up. -c requirements.lock.txt pins every package to the
+# versions the test suite was verified with (see that file's header).
+RUN pip install --no-cache-dir --timeout 120 --retries 10 \
+    -r requirements.txt -c requirements.lock.txt
 
 # Copy application code
 COPY app ./app

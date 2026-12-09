@@ -11,6 +11,7 @@ import app.services.bugsigdb_analyzer as _pkg
 from app.utils.credential_masking import mask_exception_message
 from app.utils.config import ANALYSIS_TIMEOUT, CACHE_VALIDITY_HOURS, INCLUDE_INDEX_TERMS
 
+from . import cache_policy
 from .condition_disambiguation import disambiguate_condition
 from .constants import EXTRACTION_PROMPT, _current_timestamp
 from .field_extraction import (
@@ -158,15 +159,38 @@ async def analyze_paper_simple(
         if (
             not force_refresh
             and cached
-            and cache_manager.is_cache_valid(
-                cached.get("timestamp", ""), max_age_hours=CACHE_VALIDITY_HOURS
+            and not cache_policy.is_reusable(cache_manager, cached)
+            and cache_policy.is_fallback(cache_manager, cached)
+        ):
+            # Abstract-only row (the full-text fetch had failed) past its
+            # short TTL: try again for the full text; serve it if that fails.
+            low_quality_cached = cached.get("analysis_data") or None
+            logger.info(
+                "Cached result for PMID %s was made without the full text; "
+                "recomputing",
+                pmid,
             )
+        elif (
+            not force_refresh
+            and cached
+            and cache_policy.is_reusable(cache_manager, cached)
         ):
             cached_analysis = cached.get("analysis_data") or {}
             if _is_low_quality_cached_result(cached_analysis):
                 low_quality_cached = cached_analysis
                 logger.info(
                     "Cached result for PMID %s has all essential fields ABSENT; recomputing",
+                    pmid,
+                )
+            elif cached_analysis.get("extraction_source") == SOURCE_HEURISTIC:
+                # A regex-fallback result is what an LLM outage produced, not
+                # an answer. Rows written before heuristic results stopped
+                # being cached (below) would otherwise be served for the full
+                # cache lifetime. Recompute; keep it as the fallback.
+                low_quality_cached = cached_analysis
+                logger.info(
+                    "Cached result for PMID %s came from the heuristic fallback; "
+                    "recomputing",
                     pmid,
                 )
             else:
@@ -274,16 +298,33 @@ async def analyze_paper_simple(
         )
 
         # ── Cache result ───────────────────────────────────────────────────
+        # Only an LLM answer is cached. A heuristic result means the LLM
+        # failed (outage, rate limit, timeout); caching it served regex-quality
+        # fields for CACHE_VALIDITY_HOURS after the provider recovered, and
+        # overwrote any earlier good row for this PMID.
+        if extraction_source != SOURCE_LLM:
+            logger.info("Not caching heuristic-fallback result for PMID %s", pmid)
+            return result
+        cache_metadata = {
+            "title": title,
+            "journal": texts.get("journal", ""),
+            "publication_date": texts.get("publication_date", ""),
+            "authors": texts.get("authors", []),
+            **cache_policy.coverage_metadata(texts),
+        }
+        if not cache_policy.should_store(cache_manager, pmid, cache_metadata):
+            logger.info(
+                "Not replacing the cached full-text result for PMID %s with an "
+                "abstract-only one (full text: %s)",
+                pmid,
+                cache_metadata["full_text_error"] or "unavailable",
+            )
+            return result
         try:
             cache_manager.store_analysis_result(
                 pmid=pmid,
                 analysis_data=result,
-                metadata={
-                    "title": title,
-                    "journal": texts.get("journal", ""),
-                    "publication_date": texts.get("publication_date", ""),
-                    "authors": texts.get("authors", []),
-                },
+                metadata=cache_metadata,
                 source=model_label,
                 confidence=_avg_confidence(field_results),
             )

@@ -321,6 +321,24 @@ class LLMProviderManager:
         """
         import asyncio
 
+        # Never let LiteLLM fetch a remote image itself: for Gemini and
+        # Anthropic it downloads http(s) URLs inside this process with no
+        # address checks. Fetch it over a public-only connection instead.
+        if not image_url.startswith("data:"):
+            from app.utils.url_safety import fetch_image_as_data_url
+
+            try:
+                image_url = await fetch_image_as_data_url(image_url)
+            except Exception as fetch_exc:
+                logger.warning(
+                    "Image not fetched for analysis: %s",
+                    mask_exception_message(fetch_exc),
+                )
+                return (
+                    "Error analyzing image: unable to download it. The URL must "
+                    "be a public http(s) image."
+                )
+
         # Check if model supports vision
         vision_models = [
             "gpt-4o",

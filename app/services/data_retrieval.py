@@ -4,6 +4,7 @@ import os
 import requests
 import time
 import asyncio
+import contextvars
 import logging
 from typing import List, Dict, Any, Optional
 from defusedxml import ElementTree
@@ -28,6 +29,43 @@ logger.setLevel(logging.INFO)
 # full-text fetch gets the longer ceiling. Env-overridable for slow networks.
 METADATA_FETCH_TIMEOUT = float(os.getenv("NCBI_METADATA_TIMEOUT", "15"))
 FULLTEXT_FETCH_TIMEOUT = float(os.getenv("NCBI_FULLTEXT_TIMEOUT", "30"))
+
+# What happened to the full-text fetch behind an analysis, on the dict
+# get_texts_for_analysis_async returns as .full_text_status (with the cause of
+# a failure in .full_text_error). Only FULLTEXT_FAILED means the analysis ran
+# on less text than the paper has: callers cache such a result for a shorter
+# time so a later successful fetch can replace it.
+FULLTEXT_RETRIEVED = "retrieved"  # PMC full text fetched
+FULLTEXT_NOT_AVAILABLE = "not_available"  # paper isn't in PMC
+FULLTEXT_DISABLED = "disabled"  # USE_FULLTEXT is off
+FULLTEXT_FAILED = "failed"  # in PMC (or unknown) but the fetch failed
+
+# get_pmc_fulltext() and its helpers swallow errors and return ""/None, the
+# same as "not in PMC". While get_texts_for_analysis_async waits on them they
+# note each failure here instead (asyncio.to_thread runs them in a copy of the
+# caller's context, which shares this list), keeping their return values -
+# and every existing caller - unchanged.
+_fulltext_failures: contextvars.ContextVar[Optional[List[str]]] = (
+    contextvars.ContextVar("_fulltext_failures", default=None)
+)
+
+
+class AnalysisTexts(dict):
+    """The texts dict, plus how the full-text fetch went as attributes.
+
+    Attributes rather than keys, so the dict's contents - compared and
+    consumed as-is elsewhere - are unchanged. Read them with getattr and a
+    default: a mocked or older retriever returns a plain dict.
+    """
+
+    full_text_status: str = ""
+    full_text_error: str = ""
+
+
+def _note_fulltext_failure(reason: str) -> None:
+    failures = _fulltext_failures.get()
+    if failures is not None:
+        failures.append(reason)
 
 
 def _local_tag(tag: str) -> str:
@@ -398,18 +436,21 @@ class PubMedRetriever:
             return self._get_pmc_fulltext_by_id(pmc_id)
 
         except (requests.exceptions.RequestException, PubMedRetrieverError) as e:
+            _note_fulltext_failure("network_error")
             safe_error = mask_exception_message(e)
             logger.warning(
                 f"Network error retrieving full text for PMID {pmid}: {safe_error}"
             )
             return ""
         except (ElementTree.ParseError, ValueError) as e:
+            _note_fulltext_failure("parse_error")
             safe_error = mask_exception_message(e)
             logger.warning(
                 f"Parse error retrieving full text for PMID {pmid}: {safe_error}"
             )
             return ""
         except Exception as e:
+            _note_fulltext_failure("error")
             safe_error = mask_exception_message(e)
             logger.warning(
                 f"Unexpected error retrieving full text for PMID {pmid}: {safe_error}"
@@ -424,6 +465,10 @@ class PubMedRetriever:
                 {"dbfrom": "pubmed", "db": "pmc", "id": pmid, "retmode": "xml"},
             )
 
+            if xml_data is None:
+                # _make_request gave up (network error / HTTP error after retries).
+                _note_fulltext_failure("network_error")
+                return None
             if not xml_data:
                 return None
 
@@ -446,16 +491,19 @@ class PubMedRetriever:
             return None
 
         except (requests.exceptions.RequestException, PubMedRetrieverError) as e:
+            _note_fulltext_failure("network_error")
             safe_error = mask_exception_message(e)
             logger.warning(
                 f"Network error getting PMC ID for PMID {pmid}: {safe_error}"
             )
             return None
         except (ElementTree.ParseError, AttributeError) as e:
+            _note_fulltext_failure("parse_error")
             safe_error = mask_exception_message(e)
             logger.warning(f"Parse error getting PMC ID for PMID {pmid}: {safe_error}")
             return None
         except Exception as e:
+            _note_fulltext_failure("error")
             safe_error = mask_exception_message(e)
             logger.warning(
                 f"Unexpected error getting PMC ID for PMID {pmid}: {safe_error}"
@@ -472,6 +520,9 @@ class PubMedRetriever:
                 "efetch.fcgi", {"db": "pmc", "id": clean_id, "retmode": "xml"}
             )
 
+            if xml_data is None:
+                _note_fulltext_failure("network_error")
+                return ""
             if not xml_data:
                 return ""
 
@@ -500,18 +551,21 @@ class PubMedRetriever:
             return "\n\n".join(full_text_parts)
 
         except (requests.exceptions.RequestException, PubMedRetrieverError) as e:
+            _note_fulltext_failure("network_error")
             safe_error = mask_exception_message(e)
             logger.warning(
                 f"Network error retrieving PMC full text for {pmc_id}: {safe_error}"
             )
             return ""
         except (ElementTree.ParseError, AttributeError, ValueError) as e:
+            _note_fulltext_failure("parse_error")
             safe_error = mask_exception_message(e)
             logger.warning(
                 f"Parse error retrieving PMC full text for {pmc_id}: {safe_error}"
             )
             return ""
         except Exception as e:
+            _note_fulltext_failure("error")
             safe_error = mask_exception_message(e)
             logger.warning(
                 f"Unexpected error retrieving PMC full text for {pmc_id}: {safe_error}"
@@ -595,26 +649,44 @@ class PubMedRetriever:
                 )
                 return {}
 
+        fulltext_status = {"status": FULLTEXT_DISABLED, "error": ""}
+
         async def fetch_fulltext():
+            # Collects failures get_pmc_fulltext() would otherwise swallow.
+            failures: List[str] = []
+            _fulltext_failures.set(failures)
+
+            def failed(reason: str) -> str:
+                fulltext_status.update(status=FULLTEXT_FAILED, error=reason)
+                return ""
+
             try:
-                return await asyncio.wait_for(
+                text = await asyncio.wait_for(
                     self.get_pmc_fulltext_async(pmid), timeout=FULLTEXT_FETCH_TIMEOUT
                 )
             except asyncio.TimeoutError:
                 logger.warning(f"Timeout fetching full text for PMID {pmid}")
-                return ""
+                return failed("timeout")
             except (requests.exceptions.RequestException, PubMedRetrieverError) as e:
                 safe_error = mask_exception_message(e)
                 logger.warning(
                     f"Network error fetching full text for PMID {pmid}: {safe_error}"
                 )
-                return ""
+                return failed("network_error")
             except Exception as e:
                 safe_error = mask_exception_message(e)
                 logger.warning(
                     f"Unexpected error fetching full text for PMID {pmid}: {safe_error}"
                 )
-                return ""
+                return failed("error")
+            if failures:
+                # The helpers returned "" after an error, not "not in PMC".
+                failed(failures[0])
+                return text or ""
+            fulltext_status["status"] = (
+                FULLTEXT_RETRIEVED if (text or "").strip() else FULLTEXT_NOT_AVAILABLE
+            )
+            return text
 
         if USE_FULLTEXT:
             metadata, full_text = await asyncio.gather(
@@ -624,13 +696,18 @@ class PubMedRetriever:
             metadata = await fetch_metadata()
             full_text = ""
 
-        return {
-            "title": metadata.get("title", ""),
-            "abstract": metadata.get("abstract", ""),
-            "full_text": full_text or "",
-            "journal": metadata.get("journal", ""),
-            "authors": metadata.get("authors", []),
-            "publication_date": metadata.get("publication_date", ""),
-            "mesh_terms": metadata.get("mesh_terms", []),
-            "keywords": metadata.get("keywords", []),
-        }
+        texts = AnalysisTexts(
+            {
+                "title": metadata.get("title", ""),
+                "abstract": metadata.get("abstract", ""),
+                "full_text": full_text or "",
+                "journal": metadata.get("journal", ""),
+                "authors": metadata.get("authors", []),
+                "publication_date": metadata.get("publication_date", ""),
+                "mesh_terms": metadata.get("mesh_terms", []),
+                "keywords": metadata.get("keywords", []),
+            }
+        )
+        texts.full_text_status = fulltext_status["status"]
+        texts.full_text_error = fulltext_status["error"]
+        return texts

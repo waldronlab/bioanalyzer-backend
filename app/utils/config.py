@@ -174,6 +174,14 @@ RAG_TOP_K_CHUNKS = int(
 
 # Cache Configuration
 CACHE_VALIDITY_HOURS = int(os.getenv("CACHE_VALIDITY_HOURS", "24"))
+# How long a cached analysis is reused when it was produced from the abstract
+# only because the PMC full-text fetch failed (timeout, network or parse
+# error). Shorter than CACHE_VALIDITY_HOURS so the paper is re-analysed from
+# its full text soon after PMC recovers. Results from papers that simply
+# aren't in PMC, or with USE_FULLTEXT off, are complete and use the normal TTL.
+INCOMPLETE_CACHE_VALIDITY_HOURS = float(
+    os.getenv("INCOMPLETE_CACHE_VALIDITY_HOURS", "1")
+)
 MAX_CACHE_SIZE = int(os.getenv("MAX_CACHE_SIZE", "1000"))  # number of entries
 
 # Rate Limiting
@@ -206,7 +214,8 @@ ENABLE_RATE_LIMITING = os.getenv("ENABLE_RATE_LIMITING", "true").lower() in (
 )
 RATE_LIMIT_PER_MINUTE = int(os.getenv("RATE_LIMIT_PER_MINUTE", "60"))
 # Peers (comma-separated IPs/CIDRs) whose X-Forwarded-For / X-Real-IP headers
-# the rate limiter believes. Unset = loopback + private networks; "*" = any.
+# the rate limiter believes. Unset/empty = none (headers ignored; the TCP peer
+# is the client); "*" = any peer, which lets clients spoof their IP.
 TRUSTED_PROXIES = os.getenv("TRUSTED_PROXIES")
 ENABLE_REQUEST_ID = os.getenv("ENABLE_REQUEST_ID", "true").lower() in (
     "true",
@@ -220,12 +229,88 @@ def _csv_env(name: str) -> frozenset:
     return frozenset(v.strip() for v in os.getenv(name, "").split(",") if v.strip())
 
 
+def _bool_env(name: str, default: str = "false") -> bool:
+    return os.getenv(name, default).strip().lower() in ("true", "1", "yes")
+
+
+def _int_env(name: str, default: int, minimum: int = 1) -> int:
+    """Integer env var; unparsable or below *minimum* falls back to *default*."""
+    raw = os.getenv(name, "").strip()
+    try:
+        value = int(raw) if raw else default
+    except ValueError:
+        logging.getLogger(__name__).warning(
+            "Ignoring non-integer %s=%r; using %d", name, raw, default
+        )
+        return default
+    if value < minimum:
+        logging.getLogger(__name__).warning(
+            "Ignoring %s=%d (minimum %d); using %d", name, value, minimum, default
+        )
+        return default
+    return value
+
+
 # API keys accepted in the X-API-Key header. Empty (the default) leaves the
 # API open, as it has always been; set it before exposing the API publicly.
 API_KEYS = _csv_env("BIOANALYZER_API_KEYS")
 
-# Models a caller may pick for /api/v1/analyze-url. Empty = any model.
-URL_ANALYSIS_ALLOWED_MODELS = _csv_env("URL_ANALYSIS_ALLOWED_MODELS")
+
+def _optional_bool_env(name: str) -> Optional[bool]:
+    """True/False when set to a recognised value, None when unset or empty."""
+    raw = os.getenv(name, "").strip().lower()
+    if raw in ("true", "1", "yes"):
+        return True
+    if raw in ("false", "0", "no"):
+        return False
+    if raw:
+        logging.getLogger(__name__).warning(
+            "Ignoring unrecognised %s=%r (use true or false)", name, raw
+        )
+    return None
+
+
+# Refuse to start without BIOANALYZER_API_KEYS. Unset = required only when
+# ENVIRONMENT=production (as docker-compose.prod.yml sets), so production
+# fails closed while local development stays keyless; true/false overrides
+# that either way (see app/api/security.py and docs/SETUP_GUIDE.md).
+REQUIRE_API_KEYS = _optional_bool_env("BIOANALYZER_REQUIRE_API_KEYS")
+
+# Models a caller may pick for /api/v1/analyze-url. Unset or empty = only the
+# endpoint's own defaults (keep in step with AnalyzeURLRequest in
+# app/api/routers/study_analysis.py); "*" = any model LiteLLM can reach with
+# this server's keys. Internally an empty set means "any".
+URL_ANALYSIS_DEFAULT_LLM_MODEL = "gemini/gemini-2.0-flash"
+URL_ANALYSIS_DEFAULT_EMBEDDING_MODEL = "gemini/text-embedding-004"
+
+
+def _url_analysis_allowed_models() -> frozenset:
+    configured = _csv_env("URL_ANALYSIS_ALLOWED_MODELS")
+    if "*" in configured:
+        return frozenset()
+    return configured or frozenset(
+        {URL_ANALYSIS_DEFAULT_LLM_MODEL, URL_ANALYSIS_DEFAULT_EMBEDDING_MODEL}
+    )
+
+
+URL_ANALYSIS_ALLOWED_MODELS = _url_analysis_allowed_models()
+
+# /api/v1/analyze-url resource limits (see .env.example for the reasoning).
+# Jobs queued or running at once; further requests get 429 until one ends.
+URL_ANALYSIS_MAX_CONCURRENT_JOBS = _int_env("URL_ANALYSIS_MAX_CONCURRENT_JOBS", 2)
+# Whole-job wall-clock limit (scrape + images + LLM extraction).
+URL_ANALYSIS_JOB_TIMEOUT_SECONDS = _int_env("URL_ANALYSIS_JOB_TIMEOUT_SECONDS", 900)
+# Per HTTP request made while scraping (page, each file, each image).
+URL_ANALYSIS_REQUEST_TIMEOUT_SECONDS = _int_env(
+    "URL_ANALYSIS_REQUEST_TIMEOUT_SECONDS", 30
+)
+# Largest page or linked file fetched (MB); images keep their own 10 MB cap.
+URL_ANALYSIS_MAX_DOWNLOAD_MB = _int_env("URL_ANALYSIS_MAX_DOWNLOAD_MB", 50)
+# All linked files of one job together (MB).
+URL_ANALYSIS_MAX_TOTAL_DOWNLOAD_MB = _int_env("URL_ANALYSIS_MAX_TOTAL_DOWNLOAD_MB", 200)
+# Finished jobs kept for status/result lookups (oldest dropped first; all
+# jobs are dropped after 24 h regardless).
+URL_ANALYSIS_MAX_STORED_JOBS = _int_env("URL_ANALYSIS_MAX_STORED_JOBS", 1000)
 
 # Logging Configuration
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")

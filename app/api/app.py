@@ -13,7 +13,7 @@ from app.api.routers import (
 )
 from app.api.middleware.rate_limit import RateLimitMiddleware
 from app.api.middleware.request_id import RequestIDMiddleware
-from app.api.security import require_api_key
+from app.api.security import check_auth_configuration, require_api_key
 
 from app.core.lifespan import lifespan
 from app.core.exceptions import register_exception_handlers
@@ -61,13 +61,9 @@ app = FastAPI(
     ],
 )
 
-if API_KEYS:
-    logger.info("API key authentication enabled (%d key(s) configured)", len(API_KEYS))
-else:
-    logger.warning(
-        "API key authentication disabled: set BIOANALYZER_API_KEYS before "
-        "exposing this API publicly"
-    )
+# Logs whether auth is on; raises (the server doesn't start) when
+# BIOANALYZER_REQUIRE_API_KEYS is set without any keys.
+check_auth_configuration()
 
 if "*" in CORS_ORIGINS and not API_KEYS:
     logger.warning(

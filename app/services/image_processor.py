@@ -1,5 +1,6 @@
 """Image processor service for downloading and converting images for visual LLM processing."""
 
+import asyncio
 import base64
 import logging
 from dataclasses import dataclass, field
@@ -9,7 +10,13 @@ from typing import Optional
 import aiohttp
 
 from app.utils.credential_masking import mask_exception_message
-from app.utils.url_safety import UnsafeURLError, assert_public_url, safe_aiohttp_get
+from app.utils.url_safety import (
+    UnsafeURLError,
+    assert_public_url,
+    public_only_session,
+    read_limited,
+    safe_aiohttp_get,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +101,7 @@ class ImageProcessorService:
                 and closed locally for just this download.
         """
         try:
-            assert_public_url(image_url)
+            await asyncio.to_thread(assert_public_url, image_url)
         except UnsafeURLError as e:
             logger.warning(
                 "Skipping unsafe image URL %s: %s", image_url, mask_exception_message(e)
@@ -104,7 +111,7 @@ class ImageProcessorService:
         try:
             if session is not None:
                 return await self._fetch_image(session, image_url)
-            async with aiohttp.ClientSession() as local_session:
+            async with public_only_session() as local_session:
                 return await self._fetch_image(local_session, image_url)
 
         except Exception as exc:
@@ -121,7 +128,11 @@ class ImageProcessorService:
             response.raise_for_status()
 
             content_length = response.headers.get("content-length")
-            if content_length and int(content_length) > self.max_image_size:
+            if (
+                content_length
+                and str(content_length).isdigit()
+                and int(content_length) > self.max_image_size
+            ):
                 logger.warning(
                     "Skipping %s: image too large (%.2f MB)",
                     image_url,
@@ -140,7 +151,13 @@ class ImageProcessorService:
             image_path = self.cache_dir / filename
 
             if not image_path.exists():
-                content = await response.read()
+                try:
+                    content = await read_limited(response, self.max_image_size)
+                except ValueError as e:
+                    logger.warning(
+                        "Skipping %s: %s", image_url, mask_exception_message(e)
+                    )
+                    return None
                 image_path.write_bytes(content)
                 logger.info("Downloaded image: %s", filename)
             else:

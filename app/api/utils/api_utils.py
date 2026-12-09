@@ -16,7 +16,9 @@ def validate_pmid(pmid: str) -> str:
     if not pmid:
         raise HTTPException(status_code=400, detail="PMID cannot be empty")
     pmid = pmid.strip()
-    if not pmid.isdigit():
+    # str.isdigit() alone is True for non-ASCII digits ("²", Arabic-Indic
+    # "١٢٣"), which then reached NCBI and the cache key as junk IDs.
+    if not (pmid.isascii() and pmid.isdigit()):
         raise HTTPException(
             status_code=400,
             detail=f"Invalid PMID format: '{pmid}'. PMID must be numeric.",

@@ -1427,3 +1427,70 @@ def test_null_like_input_resolves_to_absent_across_all_three_ontology_fields():
     assert normalize_condition("control").ontology_id == ""
     assert normalize_condition("control").label == "healthy"
     assert normalize_condition("normal").label == "healthy"
+
+
+# Regression: word2number read the first number words in any sentence, and the
+# integer path accepted malformed thousands, all at mapping confidence 1.0.
+@pytest.mark.parametrize(
+    "raw,bad_label",
+    [
+        ("two groups of 30", "2"),
+        ("fifty percent", "50"),
+        ("1,2,3", "123"),
+    ],
+)
+def test_sample_size_rejects_misleading_parses(raw, bad_label):
+    t = normalize_sample_size(raw)
+    assert not (t.label == bad_label and t.mapping_confidence == 1.0)
+
+
+def test_sample_size_mixed_words_and_digits_use_documented_resolver():
+    # The digit-aware rules (first number before a sample noun) decide.
+    t = normalize_sample_size("two groups of 30 patients")
+    assert t.label == "30"
+
+
+@pytest.mark.parametrize(
+    "raw,label",
+    [("1,234", "1234"), ("12", "12"), ("1,200,000", "1200000"), ("forty two", "42")],
+)
+def test_sample_size_well_formed_numbers_still_exact(raw, label):
+    t = normalize_sample_size(raw)
+    assert t.label == label
+    assert t.mapping_confidence == 1.0
+
+
+# Real abstract sentences (PubMed) where the total is spelled out at the start
+# because a sentence cannot begin with digits. Reading these through the digit
+# resolver instead (it skips number words) picked a later subgroup count.
+@pytest.mark.parametrize(
+    "sentence,expected",
+    [
+        (
+            "Sixty-eight children were included: food-allergic (n = 22), "
+            "non-food-allergic siblings (n = 25), and controls (n = 21).",
+            "68",
+        ),
+        (
+            "Thirty-six patients with HCC were enrolled, and 20 of them provided "
+            "both baseline and 8-week feces.",
+            "36",
+        ),
+        (
+            "Two hundred infant fecal samples at 7 days and 1 month of age were "
+            "included in the study.",
+            "200",
+        ),
+        ("Twelve infants (7.2%) were sensitized at 1 year.", "12"),
+    ],
+)
+def test_sample_size_leading_spelled_out_count_wins(sentence, expected):
+    assert normalize_sample_size(sentence).label == expected
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    ["Fifty percent of patients (n = 40) responded.", "Two groups of 30 patients."],
+)
+def test_sample_size_leading_words_that_are_not_a_count_are_ignored(sentence):
+    assert normalize_sample_size(sentence).label not in ("50", "2")

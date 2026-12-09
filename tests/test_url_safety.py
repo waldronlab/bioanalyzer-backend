@@ -256,3 +256,26 @@ def test_requests_initial_internal_url_is_blocked(monkeypatch):
     monkeypatch.setattr(url_safety.requests, "get", fail_get)
     with pytest.raises(UnsafeURLError):
         safe_requests_get("http://metadata.internal/latest/meta-data/", timeout=10)
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        # Carrier-grade NAT: is_private is False for it, so the old explicit
+        # property list let it through (e.g. Alibaba Cloud metadata service).
+        "100.64.0.1",
+        "100.100.100.200",
+        # IPv4-mapped IPv6 forms of internal addresses.
+        "::ffff:10.0.0.5",
+        "::ffff:169.254.169.254",
+    ],
+)
+def test_assert_public_url_rejects_non_global_addresses(monkeypatch, address):
+    monkeypatch.setitem(FAKE_DNS, "sneaky.example", address)
+    with pytest.raises(UnsafeURLError):
+        assert_public_url("http://sneaky.example/latest/meta-data/")
+
+
+def test_assert_public_url_accepts_ipv4_mapped_public_address(monkeypatch):
+    monkeypatch.setitem(FAKE_DNS, "mapped-public.example", "::ffff:93.184.216.34")
+    assert_public_url("https://mapped-public.example/page")
