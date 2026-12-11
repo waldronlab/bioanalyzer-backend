@@ -17,6 +17,10 @@ from app.utils.llm_response import is_llm_error_response
 from paperqa.types import Text
 
 
+def _query_terms(query: str) -> set[str]:
+    return set(re.findall(r"\w+", query.lower()))
+
+
 @dataclass
 class RankedChunk:
     chunk: Text
@@ -122,7 +126,7 @@ class ChunkReRanker:
         return ranked
 
     async def _keyword_rerank(self, chunks: List[Text], query: str):
-        terms = set(re.findall(r"\b\w+\b", query.lower()))
+        terms = _query_terms(query)
         results = []
         for chunk in chunks:
             text = chunk.text.lower()
@@ -190,7 +194,7 @@ class ChunkReRanker:
         return 5.0
 
     async def _calculate_keyword_score(self, text: str, query: str) -> float:
-        terms = set(re.findall(r"\b\w+\b", query.lower()))
+        terms = _query_terms(query)
         matches = sum(1 for t in terms if t in text.lower())
         return matches / len(terms) if terms else 0.0
 

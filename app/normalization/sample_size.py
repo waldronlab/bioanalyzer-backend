@@ -93,9 +93,6 @@ _TOTAL_OF_RE = re.compile(
 _ANCHORED_NUMBER_RE = re.compile(
     r"\b(\d[\d,]*)\s+(?:" + _SAMPLE_NOUN + r")\b", re.IGNORECASE
 )
-# A bare 4-digit number in this range is more likely a publication year than
-# a sample size when nothing anchors it to a sample-related noun.
-_LIKELY_YEAR_RE = re.compile(r"^(19|20)\d{2}$")
 _PLAIN_INTEGER_RE = re.compile(r"\d{1,3}(?:,\d{3})+|\d+")
 _PERCENT_RE = re.compile(r"%|\bper\s*cent\b|\bpercent", re.IGNORECASE)
 
@@ -146,7 +143,9 @@ def _resolve_ambiguous_count(value: str) -> NormalizedTerm | None:
 
     for match in re.finditer(r"\b(\d[\d,]*)\b", value):
         digits = match.group(1).replace(",", "")
-        if _LIKELY_YEAR_RE.match(digits):
+        # A bare 1900-2099 is more likely a publication year than a sample
+        # size when nothing anchors it to a sample-related noun.
+        if len(digits) == 4 and digits.startswith(("19", "20")):
             continue
         tail = value[match.end() : match.end() + 12].lstrip()
         if tail.startswith("%") or tail.lower().startswith("percent"):
