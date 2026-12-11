@@ -1390,8 +1390,9 @@ class TestHumanHostOverrideGuard:
         ("We enrolled subjects (n = 1,234) and used 16S.", 1234),
         ("A cohort of 1,234 participants and 20 controls.", 1234),
         ("Twelve patients (n = 12) were sequenced.", 12),
-        # Original 5-digit cap kept: population/GWAS cohorts read as before.
-        ("Population-based cohort (n = 129,155) and 40 patients.", 129),
+        # A well-formed comma number is read whole at any size (it used to be
+        # cut to its first group, 129); plain digit runs keep the 5-digit cap.
+        ("Population-based cohort (n = 129,155) and 40 patients.", 129155),
     ],
 )
 def test_heuristic_sample_size_keeps_thousands_separators(text, expected):

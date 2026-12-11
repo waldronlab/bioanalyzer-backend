@@ -41,9 +41,6 @@ def test_possessive_disease_names(text, expected):
     "text, expected",
     [
         ("crohn's-like disease patients", "crohn's-like disease"),
-        # Non-ASCII stem: no full match is possible, but the "s" after the
-        # apostrophe must not start a fragment.
-        ("sjögren's syndrome patients", "syndrome"),
         ("that's disease patients", "disease"),
     ],
 )
@@ -85,3 +82,27 @@ def test_heuristic_payload_keeps_possessive_disease_name():
         "We studied Crohn's disease patients and healthy controls."
     )
     assert payload["condition_raw"] == "crohn's disease"
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        # Plural possessive: the apostrophe ends the word.
+        ("graves' disease patients", "graves' disease"),
+        ("patients with graves’ disease", "graves’ disease"),
+        ("patients with early-onset graves' disease", "early-onset graves' disease"),
+        ("graves' disease and hashimoto's disease patients", "hashimoto's disease"),
+        # Accented names are matched whole, not from the accented letter on.
+        ("sjögren's syndrome patients", "sjögren's syndrome"),
+        ("patients with primary sjögren’s syndrome", "primary sjögren’s syndrome"),
+        ("behçet's disease patients", "behçet's disease"),
+        ("patients with ménière disease", "ménière disease"),
+        # A sample noun's plural possessive never becomes part of a phrase.
+        ("the patients' disease patients", "disease"),
+        ("the controls' disease was mild", None),
+        ("subjects' syndrome patients", "syndrome"),
+        ("patients with the subjects' disease", None),
+    ],
+)
+def test_plural_possessive_and_accented_names(text, expected):
+    assert _find_disease_phrase(text) == expected

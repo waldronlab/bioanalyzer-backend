@@ -36,12 +36,14 @@ from .constants import EXTRACTION_PROMPT, FIELD_KEYS
 # ---------------------------------------------------------------------------
 
 _DISEASE_SUFFIX = r"(?:syndrome|disease|disorder|infection|cancer|carcinoma|diabetes|colitis|arthritis)"
+# A letter or digit in any script ("sjögren", "behçet"); not "_".
+_ALNUM = r"[^\W_]"
 # A single word (letters/digits/internal hyphens only - no spaces). An
 # apostrophe (' or ’) between two word characters is part of the word, so a
 # possessive name ("crohn's disease") is matched whole instead of from the "s"
 # after the apostrophe ("s disease"). A leading or trailing apostrophe (an
 # opening quote, a plural possessive such as "patients'") is not.
-_WORD = r"[a-z0-9][a-z0-9\-]*(?:['’][a-z0-9][a-z0-9\-]*)*"
+_WORD = rf"{_ALNUM}(?:{_ALNUM}|-)*(?:['’]{_ALNUM}(?:{_ALNUM}|-)*)*"
 # Common non-disease-modifier words explicitly excluded from the "filler"
 # slot below. A word-count bound alone (e.g. up to 4 filler words) isn't
 # enough: re.search takes the leftmost starting position that satisfies the
@@ -57,17 +59,23 @@ _STOPWORDS = (
     r"compared|studied|obtained|identified|selected|screened"
 )
 _FILLER = rf"(?!(?:{_STOPWORDS})\b){_WORD}"
+# A plural possessive ("graves' disease") ends in "s" + apostrophe. It is
+# only accepted directly before the disease word, and never for a sample
+# noun, so "the patients' disease" does not become a phrase.
+_PLURAL_POSSESSIVE = (
+    r"(?!(?:patients|individuals|subjects|participants|controls|cases)['’])"
+    rf"{_FILLER}(?<=s)['’]"
+)
+_PHRASE = rf"(?:{_FILLER}\s+){{0,3}}(?:{_PLURAL_POSSESSIVE}\s+)?{_DISEASE_SUFFIX}"
 _DISEASE_PHRASE_PATTERNS = (
     re.compile(
         rf"\b(?:patients?|individuals?|subjects?)\s+(?:with|diagnosed with|suffering from)\s+"
-        rf"((?:{_FILLER}\s+){{0,3}}{_DISEASE_SUFFIX})\b"
+        rf"({_PHRASE})\b"
     ),
     # The lookbehind stops a match starting inside a word after its
-    # apostrophe when the word itself can't be filler (a stopword in "that's",
-    # a non-ASCII stem in "sjögren's"), which would return "s syndrome".
-    re.compile(
-        rf"\b(?<!\w['’])((?:{_FILLER}\s+){{0,3}}{_DISEASE_SUFFIX})\s+patients?\b"
-    ),
+    # apostrophe when the word itself can't be filler (a stopword in
+    # "that's"), which would return "s disease".
+    re.compile(rf"\b(?<!\w['’])({_PHRASE})\s+patients?\b"),
 )
 
 
@@ -92,10 +100,12 @@ SOURCE_LLM = "llm"
 SOURCE_HEURISTIC = "heuristic"  # _heuristic_payload_from_text regex fallback
 SOURCE_REGEX = "regex"  # _postprocess_field_results deterministic override
 
-# A count in free text, keeping the original 5-digit cap: "1,234".."99,999"
-# with a thousands separator, or up to 5 plain digits. Larger comma numbers
-# (population/GWAS cohorts such as "n = 129,155") behave exactly as before.
-_COUNT_PATTERN = r"(\d{1,2},\d{3}(?![,\d])|\d{1,5})"
+# A count in free text: a well-formed thousands-separated number of any size
+# ("1,234", "n = 129,155") or up to 5 plain digits (the original cap; longer
+# digit runs are more often IDs than counts). The digit/comma run is taken
+# whole, so a malformed one ("1,2,3", "12,34") yields nothing rather than a
+# fragment of it - the same rule normalize_sample_size applies.
+_COUNT_PATTERN = r"(?<!\d)(?<!\d,)(\d{1,3}(?:,\d{3})+|\d{1,5})(?!\d)(?!,\d)"
 
 _HUMAN_TAXON = "NCBITaxon:9606"
 # Words that suggest a human study. Several ("controls", "subjects") are

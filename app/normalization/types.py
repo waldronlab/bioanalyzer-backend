@@ -157,9 +157,16 @@ class LookupMatcher:
 _BRITISH_TO_AMERICAN = (
     ("faeces", "feces"),
     ("faecal", "fecal"),
-    # British writes "gastro-oesophageal"; the lookbehind keeps American
-    # "gastroesophageal" from becoming "gastresophageal".
-    ("(?<![a-np-z])oesophag", "esophag"),
+    # Converted at a word start, after "o" ("gastrooesophageal") or after a
+    # prepositional prefix ("transoesophageal"). After an organ combining form
+    # the "o" is that form's own vowel: American "gastroesophageal" must not
+    # become "gastresophageal".
+    (
+        "(?:(?<![a-z])|(?<=o)|(?<=trans)|(?<=intra)|(?<=inter)|(?<=peri)"
+        "|(?<=para)|(?<=extra)|(?<=supra)|(?<=infra)|(?<=sub)|(?<=pre)"
+        "|(?<=post))oesophag",
+        "esophag",
+    ),
     ("leukaemia", "leukemia"),
     ("tumour", "tumor"),
     ("haemato", "hemato"),
@@ -194,12 +201,20 @@ _BRITISH_TO_AMERICAN = (
 # capitalisation: "faecal" + e/i (but not "faecalith"), or a haem- word ending
 # in a Latin taxon suffix ("-us" but not English "-ous", -tica, -ticum, -phila,
 # -ans, -bacter, -aceae, -ida). English haem- words don't end that way.
+#
+# A species epithet can also be an ordinary word ("Tritrichomonas foetus"), so
+# it is kept when it follows a genus: a capitalised word with a genus-only
+# ending (-monas, -bacter, -coccus, -plasma, ...; never an English word) or an
+# abbreviated genus ("T. foetus"). "Foetal haemoglobin" is still converted.
 _TAXON_NAME = (
     r"(?<![a-z])[a-z]*?faecal(?:e|i(?!th))[a-z]*"
     # Anchored at the word's first "haem": "[a-z]*?haem" retried every
     # occurrence and went quadratic on long letter runs.
     r"|(?<![a-z])(?:(?!haem)[a-z])*haem[a-z]*?"
     r"(?:[a-np-z]us|tica|ticum|phila|ans|bacter|aceae|ida)(?![a-z])"
+    r"|(?-i:(?<![A-Za-z.])"
+    r"(?:[A-Z][a-z]+(?:monas|bacter|coccus|bacillus|bacterium|plasma|spira|myces)"
+    r"|[A-Z]\.)\s+[a-z]+(?![a-z]))"
 )
 # One case-insensitive pass. The taxon group comes first so a whole taxon
 # name is consumed (and kept) before any stem inside it can match; each pair
@@ -218,8 +233,9 @@ def normalize_spelling(text: str) -> str:
     before building a live OLS/MONDO search query, so a British-spelled term
     in the source paper matches the same lookup entries and search results an
     American-spelled one would. Not currently called by host_species.py or
-    sequencing_type.py. Latin taxon names such as Faecalibacterium and
-    Haemophilus influenzae are left as written (see _TAXON_NAME).
+    sequencing_type.py. Latin taxon names such as Faecalibacterium,
+    Haemophilus influenzae and Tritrichomonas foetus are left as written (see
+    _TAXON_NAME).
     """
     return _BRITISH_SPELLING_RE.sub(
         lambda m: (
