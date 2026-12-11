@@ -89,6 +89,12 @@ SOURCE_REGEX = "regex"  # _postprocess_field_results deterministic override
 _COUNT_PATTERN = r"(\d{1,2},\d{3}(?![,\d])|\d{1,5})"
 
 _HUMAN_TAXON = "NCBITaxon:9606"
+# Words that suggest a human study. Several ("controls", "subjects") are
+# species-ambiguous, so callers check explicit animal mentions as well.
+_HUMAN_CUE_RE = re.compile(
+    r"\b(?:humans?|men|women|participants?|subjects?|volunteers?|patients?"
+    r"|athletes?|controls?)\b"
+)
 # Naming a non-human host blocks the "assume human" override in
 # _postprocess_field_results. Only mouse/rat used to block it, so a zebrafish,
 # piglet or macaque study whose host the LLM missed, and whose text mentions a
@@ -154,9 +160,9 @@ def _only_adds_qualifiers(current_value: str, new_phrase: str) -> bool:
     """True when *new_phrase* is *current_value* plus only severity/stage/
     resistance/activity qualifiers (e.g. "periodontitis" -> "severe
     periodontitis") - i.e. not a genuinely more specific disease entity."""
-    current = set(re.split(r"[\s\-]+", current_value.casefold()))
+    current = set(current_value.casefold().replace("-", " ").split())
     extra = [
-        w for w in re.split(r"[\s\-]+", new_phrase.casefold()) if w and w not in current
+        w for w in new_phrase.casefold().replace("-", " ").split() if w not in current
     ]
     if not extra:
         return True
@@ -361,6 +367,7 @@ def _parse_json_object(raw_text: str) -> Dict[str, Any]:
                 return parsed
         except json.JSONDecodeError:
             pass
+    # A fenced block, for replies with stray braces outside the fence.
     fenced = re.search(r"```(?:json)?\s*(\{.*\})\s*```", raw_text, flags=re.S)
     if fenced:
         try:
@@ -418,10 +425,7 @@ def _heuristic_payload_from_text(text: str) -> Dict[str, Any]:
         host_species_raw = "mouse"
     elif re.search(r"\b(rat|rats)\b", lower):
         host_species_raw = "rat"
-    elif re.search(
-        r"\b(human|humans|men|women|participants?|subjects?|volunteers?|patients?|athletes?|controls?)\b",
-        lower,
-    ):
+    elif _HUMAN_CUE_RE.search(lower):
         host_species_raw = "human"
 
     body_site_raw = None
@@ -545,10 +549,7 @@ def _postprocess_field_results(
     host = dict(out.get("host_species") or {})
     if (
         host.get("status") == "ABSENT"
-        and re.search(
-            r"\b(human|humans|men|women|participants?|subjects?|volunteers?|patients?|athletes?|controls?)\b",
-            text,
-        )
+        and _HUMAN_CUE_RE.search(text)
         and not _NON_HUMAN_HOST_RE.search(text)
     ):
         host.update(

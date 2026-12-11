@@ -151,35 +151,43 @@ class LookupMatcher:
         return tuple(found)
 
 
+# (British, American) pairs. A whole word is listed before the stem it
+# starts with: the matched text is replaced in lower case, so "LEUKAEMIA"
+# -> "leukemia" needs the whole-word entry, not just the stem.
 _BRITISH_TO_AMERICAN = (
-    (re.compile(r"faeces", re.IGNORECASE), "feces"),
-    (re.compile(r"faecal", re.IGNORECASE), "fecal"),
-    (re.compile(r"oesophag", re.IGNORECASE), "esophag"),
-    (re.compile(r"leukaemia", re.IGNORECASE), "leukemia"),
-    (re.compile(r"tumour", re.IGNORECASE), "tumor"),
-    (re.compile(r"haemato", re.IGNORECASE), "hemato"),
-    (re.compile(r"haemoglobin", re.IGNORECASE), "hemoglobin"),
-    (re.compile(r"haemorrhag", re.IGNORECASE), "hemorrhag"),
-    (re.compile(r"anaemia", re.IGNORECASE), "anemia"),
-    (re.compile(r"oedema", re.IGNORECASE), "edema"),
-    (re.compile(r"paediatric", re.IGNORECASE), "pediatric"),
-    (re.compile(r"foetal", re.IGNORECASE), "fetal"),
-    (re.compile(r"foetus", re.IGNORECASE), "fetus"),
-    (re.compile(r"gynaecolog", re.IGNORECASE), "gynecolog"),
-    (re.compile(r"diarrhoea", re.IGNORECASE), "diarrhea"),
-    (re.compile(r"colour", re.IGNORECASE), "color"),
+    ("faeces", "feces"),
+    ("faecal", "fecal"),
+    ("oesophag", "esophag"),
+    ("leukaemia", "leukemia"),
+    ("tumour", "tumor"),
+    ("haemato", "hemato"),
+    ("haemoglobin", "hemoglobin"),
+    ("haemorrhag", "hemorrhag"),
+    ("anaemia", "anemia"),
+    ("oedema", "edema"),
+    ("paediatric", "pediatric"),
+    ("foetal", "fetal"),
+    ("foetus", "fetus"),
+    ("gynaecolog", "gynecolog"),
+    ("diarrhoea", "diarrhea"),
+    ("colour", "color"),
     # Stems (no word-boundary) so inflected forms follow: ischaemic,
     # anaemic, oedematous, diarrhoeal, leukaemic, paediatrics, haemolytic...
-    (re.compile(r"ischaem", re.IGNORECASE), "ischem"),
-    (re.compile(r"anaem", re.IGNORECASE), "anem"),
-    (re.compile(r"oedem", re.IGNORECASE), "edem"),
-    (re.compile(r"diarrhoe", re.IGNORECASE), "diarrhe"),
-    (re.compile(r"leukaem", re.IGNORECASE), "leukem"),
-    (re.compile(r"oestr(?=ogen|adiol|one|ous|us)", re.IGNORECASE), "estr"),
-    (re.compile(r"paediatr", re.IGNORECASE), "pediatr"),
-    (re.compile(r"caesarean", re.IGNORECASE), "cesarean"),
-    (re.compile(r"haemo", re.IGNORECASE), "hemo"),
-    (re.compile(r"haemat", re.IGNORECASE), "hemat"),
+    ("ischaem", "ischem"),
+    ("anaem", "anem"),
+    ("oedem", "edem"),
+    ("diarrhoe", "diarrhe"),
+    ("leukaem", "leukem"),
+    ("oestr(?=ogen|adiol|one|ous|us)", "estr"),
+    ("paediatr", "pediatr"),
+    ("caesarean", "cesarean"),
+    ("haemo", "hemo"),
+    ("haemat", "hemat"),
+)
+# One case-insensitive pass; each pair is its own group so the replacement
+# is looked up by which group matched.
+_BRITISH_SPELLING_RE = re.compile(
+    "|".join(f"({british})" for british, _ in _BRITISH_TO_AMERICAN), re.IGNORECASE
 )
 
 
@@ -192,9 +200,9 @@ def normalize_spelling(text: str) -> str:
     American-spelled one would. Not currently called by host_species.py or
     sequencing_type.py.
     """
-    for pattern, replacement in _BRITISH_TO_AMERICAN:
-        text = pattern.sub(replacement, text)
-    return text
+    return _BRITISH_SPELLING_RE.sub(
+        lambda m: _BRITISH_TO_AMERICAN[m.lastindex - 1][1], text
+    )
 
 
 _NULL_LIKE_VALUES = frozenset(
@@ -231,6 +239,8 @@ _NULL_LIKE_VALUES = frozenset(
     }
 )
 
+# Strips any mix of Unicode whitespace and brackets (plus trailing periods),
+# which str.strip() can't do in one call.
 _NULL_LIKE_EDGE_RE = re.compile(r"^[\s()\[\]{}]+|[\s()\[\]{}.]+$")
 
 

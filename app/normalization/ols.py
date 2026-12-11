@@ -35,8 +35,7 @@ def format_ontology_id(obo_id: str, default_prefix: str) -> str:
     raw = str(obo_id).strip()
     if raw.startswith("http"):
         # http://purl.obolibrary.org/obo/EFO_0002508
-        m = re.search(r"/([^/]+)$", raw)
-        raw = m.group(1) if m else raw
+        raw = raw.rsplit("/", 1)[-1] or raw
     if ":" in raw and "_" not in raw.split(":", 1)[-1]:
         return raw
     if "_" in raw:
