@@ -32,6 +32,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from app.normalization.types import fold_accents
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_VOCAB_PATH = (
@@ -43,11 +45,14 @@ _DROP_APOSTROPHES = str.maketrans("", "", "'’`")
 
 
 def _key(text: str) -> str:
-    """Case/punctuation/whitespace-insensitive key for exact label equality
-    ("Parkinson's disease" == "parkinsons disease" == "PARKINSON'S DISEASE").
-    Apostrophes are dropped rather than turned into a space, so the
-    possessive and non-possessive spellings meet."""
-    text = text.casefold().translate(_DROP_APOSTROPHES)
+    """Case/punctuation/whitespace/accent-insensitive key for exact label
+    equality ("Parkinson's disease" == "parkinsons disease" == "PARKINSON'S
+    DISEASE"; "Sjögren syndrome" == "Sjogren syndrome"). Apostrophes are
+    dropped rather than turned into a space, so the possessive and
+    non-possessive spellings meet. Accents are folded before the non-ASCII
+    strip, which would otherwise split "Sjögren" into "sj gren". Only ever
+    computed in memory, on both sides of the comparison."""
+    text = fold_accents(text.casefold()).translate(_DROP_APOSTROPHES)
     return re.sub(r"[^a-z0-9]+", " ", text).strip()
 
 

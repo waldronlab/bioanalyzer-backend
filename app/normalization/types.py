@@ -4,6 +4,7 @@ normalization."""
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Dict, Tuple
 
@@ -245,6 +246,20 @@ def normalize_spelling(text: str) -> str:
         ),
         text,
     )
+
+
+def fold_accents(text: str) -> str:
+    """Strip diacritics so accented and plain spellings compare equal
+    ("Sjögren" -> "Sjogren", "Behçet" -> "Behcet", "Ménière" -> "Meniere").
+
+    Canonical decomposition only: letters with no decomposition ("ø", "æ",
+    "ß") and compatibility forms ("²", "ﬁ") are left as they are.
+    """
+    if text.isascii():
+        return text
+    decomposed = unicodedata.normalize("NFD", text)
+    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return unicodedata.normalize("NFC", stripped)
 
 
 _NULL_LIKE_VALUES = frozenset(

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
-from typing import Dict, Optional, Tuple
+from itertools import zip_longest
+from typing import Dict, List, Optional, Set, Tuple
 
 from app.normalization import embedding_match
 from app.normalization.bugsigdb_vocabulary import BugSigDBVocabulary, get_vocabulary
@@ -14,6 +15,7 @@ from app.normalization.ols import ols_search
 from app.normalization.types import (
     LookupMatcher,
     NormalizedTerm,
+    fold_accents,
     is_null_like,
     normalize_spelling,
 )
@@ -232,19 +234,26 @@ def _resolve_more_specific_override(
     diabetes" and "obesity" both return real local hits that are NOT exact
     matches to the raw text ("type 2 diabetes mellitus", "obesity
     disorder") and correctly do not override anything."""
-    cleaned = normalize_spelling(raw_text).strip()
-    if not cleaned:
-        return None
-    local_hit = local_lookup(cleaned, ("efo", "mondo"))
-    if local_hit is None or not local_hit.ontology_id:
-        return None
-    if local_hit.ontology_id == generic_ontology_id:
-        return None
-    if local_hit.status != "PRESENT":
-        return None
-    if local_hit.label.strip().casefold() != cleaned.casefold():
-        return None
-    return local_hit
+    # Plain spelling first, then the paper's accented spelling (see
+    # `_store_queries`); either way the label must equal the text.
+    for text in dict.fromkeys((fold_accents(raw_text), raw_text)):
+        cleaned = normalize_spelling(text).strip()
+        if not cleaned:
+            continue
+        local_hit = local_lookup(cleaned, ("efo", "mondo"))
+        if local_hit is None or not local_hit.ontology_id:
+            continue
+        if local_hit.ontology_id == generic_ontology_id:
+            continue
+        if local_hit.status != "PRESENT":
+            continue
+        if (
+            fold_accents(local_hit.label).strip().casefold()
+            != fold_accents(cleaned).casefold()
+        ):
+            continue
+        return local_hit
+    return None
 
 
 # Leading qualifiers that describe a subtype/severity/course of a condition
@@ -314,20 +323,30 @@ def _exact_fallback(query: str, raw_text: str) -> Optional[NormalizedTerm]:
         dropped and the bare entity looked up. The original phrase stays in
         `raw` so a curator sees what was dropped.
 
-    Both cap mapping_confidence below 1.0 (review tier)."""
-    query = (query or "").strip()
-    if not query:
+    Both cap mapping_confidence below 1.0 (review tier). Like the store
+    lookups in `_ground_condition`, each step asks the plain spelling
+    (*query*) and the paper's accented one, keeping the stronger hit; `raw`
+    keeps *raw_text* as written."""
+    spellings = [fold_accents(query or "").strip()]
+    accented = _accented_query(raw_text)
+    if accented is not None:
+        spellings.append(accented)
+    spellings = [q for q in dict.fromkeys(spellings) if q]
+    if not spellings:
         return None
     raw = raw_text.strip()
-    candidates = []
-    stripped = _strip_leading_qualifiers(query)
-    if not query.lower().endswith("measurement"):
-        candidates.append(f"{query} measurement")
-    if stripped and stripped != query:
-        candidates.append(stripped)
-    for candidate in candidates:
-        hit = _exact_live_hit(candidate)
-        if hit is not None:
+    measurement = [
+        f"{q} measurement" for q in spellings if not q.lower().endswith("measurement")
+    ]
+    stripped = []
+    for q in spellings:
+        bare = _strip_leading_qualifiers(q)
+        if bare and bare != q:
+            stripped.append(bare)
+    for step in (measurement, stripped):
+        hits = [h for h in (_exact_live_hit(c) for c in step) if h is not None]
+        if hits:
+            hit = max(hits, key=lambda h: h.mapping_confidence)
             return replace(
                 hit,
                 mapping_confidence=min(hit.mapping_confidence, _FALLBACK_CONFIDENCE),
@@ -336,11 +355,53 @@ def _exact_fallback(query: str, raw_text: str) -> Optional[NormalizedTerm]:
     return None
 
 
+def _accented_query(raw_text: str) -> Optional[str]:
+    """The query `_ground_condition` would build from *raw_text* without
+    folding its accents, or None when *raw_text* has none to fold."""
+    if fold_accents(raw_text) == raw_text:
+        return None
+    return _extract_clean_disease_name(normalize_spelling(raw_text)) or raw_text.strip()
+
+
+def _store_queries(query: str, raw_text: str) -> List[Tuple[str, ...]]:
+    """Local-store queries for *query* (the plain-spelling query built from
+    *raw_text*), one group per progressive step: the plain query, plus the
+    same step in the paper's own accented spelling when that differs.
+
+    The store keys keep accents, so the two spellings can reach different
+    entries: some terms are listed only with accents ("Chédiak-Higashi
+    disease"), and an accented name can be an exact synonym where its plain
+    spelling only meets a related one ("Papillon-Lefèvre syndrome"). Asking
+    both at each step keeps a shortened query from winning before the full
+    name has been tried in either spelling."""
+    plain = list(_progressive_queries(query))
+    accented = _accented_query(raw_text)
+    if accented is None:
+        return [(q,) for q in plain]
+    original = list(_progressive_queries(accented))
+    seen: Set[str] = set()
+    steps = []
+    for pair in zip_longest(plain, original):
+        step = tuple(q for q in dict.fromkeys(pair) if q and q not in seen)
+        seen.update(step)
+        if step:
+            steps.append(step)
+    return steps
+
+
 def _ground_condition(raw_text: str) -> NormalizedTerm:
     """Ground free text to an EFO/MONDO term: static dict -> local ontology
     store -> live OLS. Labels here are the ontology's own; see
-    `normalize_condition()` for the BugSigDB-vocabulary steps applied after."""
-    lowered = normalize_spelling(raw_text.lower())
+    `normalize_condition()` for the BugSigDB-vocabulary steps applied after.
+
+    Lookups use the accent-folded text ("Sjögren" -> "Sjogren") first, so an
+    accented spelling grounds as its plain spelling does. Folding comes
+    before British-spelling normalization so that sees the plain spelling
+    too. The local store is also asked for the paper's accented spelling,
+    and the stronger of the two matches is kept; see `_store_queries`. The
+    unmatched fallback shows *raw_text* as written."""
+    matching_text = fold_accents(raw_text)
+    lowered = normalize_spelling(matching_text.lower())
     hit = _MATCHER.match_longest(lowered)
     if hit:
         matched_key, (label, efo_id) = hit
@@ -356,12 +417,13 @@ def _ground_condition(raw_text: str) -> NormalizedTerm:
             )
         return NormalizedTerm(label, efo_id, "PRESENT", 1.0)
 
-    clean_term = _extract_clean_disease_name(normalize_spelling(raw_text))
-    query = clean_term or raw_text.strip()
-    for candidate in _progressive_queries(query):
-        local_hit = local_lookup(candidate, ("efo", "mondo"))
-        if local_hit:
-            return local_hit
+    clean_term = _extract_clean_disease_name(normalize_spelling(matching_text))
+    query = clean_term or matching_text.strip()
+    for step in _store_queries(query, raw_text):
+        hits = [h for h in (local_lookup(q, ("efo", "mondo")) for q in step) if h]
+        if hits:
+            # The stronger match; on a tie, the plain spelling (listed first).
+            return max(hits, key=lambda h: h.mapping_confidence)
 
     fallback = _exact_fallback(query, raw_text)
     if fallback is not None:
@@ -443,20 +505,26 @@ def _retired_term_replacement(
     infection" only of obsolete EFO:0001668 - so the replacement is found
     through the ontology's own cross-references too. Exact label/synonym
     matches only, and the target must be live and one BugSigDB has used."""
-    cleaned = _extract_clean_disease_name(normalize_spelling(raw_text)) or raw_text
+    # Plain spelling first, then the paper's accented spelling, as in
+    # `_store_queries`: obsolete labels keep their accents too.
+    spellings = dict.fromkeys(
+        _extract_clean_disease_name(normalize_spelling(text)) or text
+        for text in (fold_accents(raw_text), raw_text)
+    )
     try:
         backend = local_lookup_backend()
         for ontology in ("efo", "mondo"):
-            for retired, replaced_by in backend.lookup_obsolete(cleaned, ontology):
-                targets = [replaced_by] if replaced_by else []
-                targets += backend.get_xrefs(ontology, retired)
-                targets += [c for _, c in backend.find_by_xref(retired)]
-                for target in targets:
-                    prefix = target.split(":")[0].lower()
-                    if prefix not in ("efo", "mondo") or not vocab.contains(target):
-                        continue
-                    if backend.is_obsolete(target, prefix) is not True:
-                        return target.upper()
+            for cleaned in spellings:
+                for retired, replaced_by in backend.lookup_obsolete(cleaned, ontology):
+                    targets = [replaced_by] if replaced_by else []
+                    targets += backend.get_xrefs(ontology, retired)
+                    targets += [c for _, c in backend.find_by_xref(retired)]
+                    for target in targets:
+                        prefix = target.split(":")[0].lower()
+                        if prefix not in ("efo", "mondo") or not vocab.contains(target):
+                            continue
+                        if backend.is_obsolete(target, prefix) is not True:
+                            return target.upper()
     except Exception:
         return None
     return None
@@ -505,10 +573,12 @@ def normalize_condition(raw_text: str) -> NormalizedTerm:
     if len(vocab) == 0:
         return term
 
-    exact = vocab.match_label(normalize_spelling(raw_text).strip())
+    # Accent-folded for matching only; `raw` below keeps the paper's text.
+    matching_text = fold_accents(raw_text)
+    exact = vocab.match_label(normalize_spelling(matching_text).strip())
     if exact is None:
         exact = vocab.match_label(
-            _extract_clean_disease_name(normalize_spelling(raw_text))
+            _extract_clean_disease_name(normalize_spelling(matching_text))
         )
     if (
         exact is not None
@@ -538,7 +608,7 @@ def normalize_condition(raw_text: str) -> NormalizedTerm:
     if needs_vocab_term and term.label.casefold() not in _NO_ID_LABELS:
         neighbours = [
             n
-            for n in embedding_match.nearest(term.label, k=5, vocab=vocab)
+            for n in embedding_match.nearest(fold_accents(term.label), k=5, vocab=vocab)
             if _is_live(n[1])
         ]
         if neighbours and neighbours[0][2] >= embedding_match.threshold():

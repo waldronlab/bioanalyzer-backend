@@ -72,6 +72,7 @@ from app.normalization.grounding.backend import (
     GroundedTerm,
     GroundingCheck,
 )
+from app.normalization.types import fold_accents
 from app.utils.credential_masking import mask_exception_message
 
 logger = logging.getLogger(__name__)
@@ -180,6 +181,22 @@ def normalize(value: str) -> str:
     value = re.sub(r"[\s_-]+", " ", value)
     value = re.sub(r"[^\w\s]", "", value)
     return value.strip()
+
+
+def _query_keys(value: str) -> List[str]:
+    """Keys to try, in order, for a query: its own `normalize()` key, then
+    the key of its accent-folded spelling when that differs.
+
+    Stored keys keep accents ("sjögren syndrome" and "sjogren syndrome" are
+    distinct rows), so folding only the query side lets "Sjögren syndrome"
+    reach a term stored as "Sjogren syndrome" without a reseed. The folded
+    key is exactly what the plain spelling of the query would use. ASCII
+    text folds to itself, so it gets one key."""
+    key = normalize(value)
+    if not key:
+        return []
+    folded = normalize(fold_accents(value))
+    return [key, folded] if folded and folded != key else [key]
 
 
 class _Connection:
@@ -453,20 +470,21 @@ class LocalOntologyBackend:
         (metacurator's obsolete-term rule) instead of finding nothing. EFO
         retired many disease terms in favour of MONDO ones without filling
         `replaced_by` - e.g. EFO:0001358 "post-traumatic stress disorder" - so
-        callers also check cross-references (`get_xrefs`/`find_by_xref`)."""
-        normalized = normalize(value)
-        if not normalized:
-            return []
-        rows = self._db.execute(
-            "SELECT curie, COALESCE(replaced_by, '') FROM terms "
-            "WHERE ontology = ? AND obsolete = 1 AND label_normalized = ? "
-            "UNION SELECT t.curie, COALESCE(t.replaced_by, '') FROM synonyms s "
-            "JOIN terms t ON t.ontology = s.ontology AND t.curie = s.curie "
-            "WHERE s.ontology = ? AND s.scope = 'exact' AND t.obsolete = 1 "
-            "AND s.synonym_normalized = ?",
-            (ontology, normalized, ontology, normalized),
-        )
-        return [(row[0], row[1]) for row in rows]
+        callers also check cross-references (`get_xrefs`/`find_by_xref`).
+        Accents are folded the same way as in `lookup()`."""
+        for normalized in _query_keys(value):
+            rows = self._db.execute(
+                "SELECT curie, COALESCE(replaced_by, '') FROM terms "
+                "WHERE ontology = ? AND obsolete = 1 AND label_normalized = ? "
+                "UNION SELECT t.curie, COALESCE(t.replaced_by, '') FROM synonyms s "
+                "JOIN terms t ON t.ontology = s.ontology AND t.curie = s.curie "
+                "WHERE s.ontology = ? AND s.scope = 'exact' AND t.obsolete = 1 "
+                "AND s.synonym_normalized = ?",
+                (ontology, normalized, ontology, normalized),
+            )
+            if rows:
+                return [(row[0], row[1]) for row in rows]
+        return []
 
     def is_obsolete(self, curie: str, ontology: str) -> Optional[bool]:
         """True/False if *curie* is in this store, None if it isn't."""
@@ -550,10 +568,31 @@ class LocalOntologyBackend:
         `oio:hasExactSynonym` entry (which this backend projects with
         `scope="exact"` - see `seed.py`) could never be found by `lookup()`
         at all. Found while adding test coverage for real projected DOID
-        synonym data; fixed here."""
-        normalized = normalize(value)
-        if not normalized:
-            return []
+        synonym data; fixed here.
+
+        Accented text: the query's own key is tried first; only if it finds
+        nothing is the accent-folded key tried ("Sjögren syndrome" ->
+        "sjogren syndrome"). Results are never merged across the two keys,
+        so a query that already matched returns exactly what it did before,
+        and an exact accented entry is never mixed with a different term
+        that only matches once the accent is dropped."""
+        return self.lookup_with_folding(value, ontology, scopes=scopes)[0]
+
+    def lookup_with_folding(
+        self, value: str, ontology: str, *, scopes: Tuple[str, ...] = (SCOPE_EXACT,)
+    ) -> Tuple[List[GroundedTerm], bool]:
+        """`lookup()`, plus whether the results came from the accent-folded
+        key. `local_lookup()` uses the flag to rank a folded match against
+        the folded query, so it scores exactly like the plain spelling."""
+        for attempt, normalized in enumerate(_query_keys(value)):
+            results = self._lookup_key(normalized, ontology, scopes)
+            if results:
+                return results, attempt > 0
+        return [], False
+
+    def _lookup_key(
+        self, normalized: str, ontology: str, scopes: Tuple[str, ...]
+    ) -> List[GroundedTerm]:
         results: List[GroundedTerm] = []
         seen: set = set()
 

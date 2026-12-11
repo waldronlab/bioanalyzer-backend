@@ -45,7 +45,7 @@ from app.normalization.grounding.backend import (
     rank_candidates_explained,
 )
 from app.normalization.grounding.local_backend import LocalOntologyBackend
-from app.normalization.types import NormalizedTerm
+from app.normalization.types import NormalizedTerm, fold_accents
 
 _ALL_SCOPES = (SCOPE_EXACT, SCOPE_BROAD, SCOPE_NARROW, SCOPE_RELATED)
 
@@ -70,6 +70,8 @@ def local_lookup(query: str, ontology_slugs: Sequence[str]) -> Optional[Normaliz
     indexed equality lookup against normalized label/synonym columns (see
     local_backend.py's module docstring) - no full-table scan, no network
     call, sub-millisecond even against NCBITaxon's 2.7M real terms.
+    Accented text that finds nothing is retried with its accents folded
+    (see `LocalOntologyBackend.lookup()`).
     """
     normalized_query = query.strip() if query else ""
     if not normalized_query:
@@ -77,12 +79,19 @@ def local_lookup(query: str, ontology_slugs: Sequence[str]) -> Optional[Normaliz
 
     backend = _get_backend()
     for slug in ontology_slugs:
-        results = backend.lookup(normalized_query, slug, scopes=_ALL_SCOPES)
+        results, folded = backend.lookup_with_folding(
+            normalized_query, slug, scopes=_ALL_SCOPES
+        )
         if not results:
             continue
 
+        # A match found only after dropping accents is ranked against the
+        # accent-free query, so "Sjögren syndrome" scores exactly like
+        # "Sjogren syndrome" and never higher. Direct matches rank as before.
         ranked = rank_candidates_explained(
-            results, query=normalized_query, backend=backend
+            results,
+            query=fold_accents(normalized_query) if folded else normalized_query,
+            backend=backend,
         )
         winner = ranked[0]
         confidence = min(winner.confidence, 0.9)
