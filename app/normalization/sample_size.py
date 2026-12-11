@@ -94,6 +94,9 @@ _ANCHORED_NUMBER_RE = re.compile(
     r"\b(\d[\d,]*)\s+(?:" + _SAMPLE_NOUN + r")\b", re.IGNORECASE
 )
 _PLAIN_INTEGER_RE = re.compile(r"\d{1,3}(?:,\d{3})+|\d+")
+# Any digit/comma run, so a malformed one ("1,2,3") is seen and rejected
+# whole instead of being read as its first group or with commas dropped.
+_NUMBER_TOKEN_RE = re.compile(r"\b(\d[\d,]*)\b")
 _PERCENT_RE = re.compile(r"%|\bper\s*cent\b|\bpercent", re.IGNORECASE)
 
 _NUMBER_WORD = (
@@ -113,6 +116,15 @@ _LEADING_WORD_COUNT_RE = re.compile(
 )
 
 
+def _is_well_formed(number: str) -> bool:
+    """True for plain digits or well-formed thousands groups ("1,234").
+
+    "1,2,3", "12,34" and "1,2345" are not counts. A trailing comma comes from
+    the surrounding text ("45, patients"), not the number.
+    """
+    return _PLAIN_INTEGER_RE.fullmatch(number.rstrip(",")) is not None
+
+
 def _resolve_ambiguous_count(value: str) -> NormalizedTerm | None:
     """Resolve a free-text sentence that may mention more than one number.
 
@@ -128,20 +140,30 @@ def _resolve_ambiguous_count(value: str) -> NormalizedTerm | None:
       3. Otherwise, fall back to the first number in the text at all,
          unless it looks like a bare year (1900-2099) or a percentage —
          those are excluded as likely false positives.
+    On every path a malformed comma-grouped number ("1,2,3", "12,34") is
+    skipped like a year, so a later well-formed one can still resolve.
     """
-    total_match = _TOTAL_OF_RE.search(value)
+    total_match = next(
+        (m for m in _TOTAL_OF_RE.finditer(value) if _is_well_formed(m.group(1))),
+        None,
+    )
     if total_match:
         return NormalizedTerm(
             str(int(total_match.group(1).replace(",", ""))), "", "PRESENT", 0.9
         )
 
-    anchored_match = _ANCHORED_NUMBER_RE.search(value)
+    anchored_match = next(
+        (m for m in _ANCHORED_NUMBER_RE.finditer(value) if _is_well_formed(m.group(1))),
+        None,
+    )
     if anchored_match:
         return NormalizedTerm(
             str(int(anchored_match.group(1).replace(",", ""))), "", "PRESENT", 0.9
         )
 
-    for match in re.finditer(r"\b(\d[\d,]*)\b", value):
+    for match in _NUMBER_TOKEN_RE.finditer(value):
+        if not _is_well_formed(match.group(1)):
+            continue
         digits = match.group(1).replace(",", "")
         # A bare 1900-2099 is more likely a publication year than a sample
         # size when nothing anchors it to a sample-related noun.

@@ -157,14 +157,17 @@ class LookupMatcher:
 _BRITISH_TO_AMERICAN = (
     ("faeces", "feces"),
     ("faecal", "fecal"),
-    ("oesophag", "esophag"),
+    # British writes "gastro-oesophageal"; the lookbehind keeps American
+    # "gastroesophageal" from becoming "gastresophageal".
+    ("(?<![a-np-z])oesophag", "esophag"),
     ("leukaemia", "leukemia"),
     ("tumour", "tumor"),
     ("haemato", "hemato"),
     ("haemoglobin", "hemoglobin"),
     ("haemorrhag", "hemorrhag"),
     ("anaemia", "anemia"),
-    ("oedema", "edema"),
+    # "angioedema" is the American (and common British) spelling.
+    ("(?<!angi)oedema", "edema"),
     ("paediatric", "pediatric"),
     ("foetal", "fetal"),
     ("foetus", "fetus"),
@@ -175,7 +178,7 @@ _BRITISH_TO_AMERICAN = (
     # anaemic, oedematous, diarrhoeal, leukaemic, paediatrics, haemolytic...
     ("ischaem", "ischem"),
     ("anaem", "anem"),
-    ("oedem", "edem"),
+    ("(?<!angi)oedem", "edem"),
     ("diarrhoe", "diarrhe"),
     ("leukaem", "leukem"),
     ("oestr(?=ogen|adiol|one|ous|us)", "estr"),
@@ -184,10 +187,27 @@ _BRITISH_TO_AMERICAN = (
     ("haemo", "hemo"),
     ("haemat", "hemat"),
 )
-# One case-insensitive pass; each pair is its own group so the replacement
-# is looked up by which group matched.
+# Latin taxon names built on the faecal/haem stems (Faecalibacterium,
+# Enterococcus faecalis, Haemophilus, Staphylococcus haemolyticus, Mannheimia
+# haemolytica, Gemella haemolysans, Haematobacter) are official names and keep
+# their spelling. They are recognised by Latin morphology, not by
+# capitalisation: "faecal" + e/i (but not "faecalith"), or a haem- word ending
+# in a Latin taxon suffix ("-us" but not English "-ous", -tica, -ticum, -phila,
+# -ans, -bacter, -aceae, -ida). English haem- words don't end that way.
+_TAXON_NAME = (
+    r"(?<![a-z])[a-z]*?faecal(?:e|i(?!th))[a-z]*"
+    # Anchored at the word's first "haem": "[a-z]*?haem" retried every
+    # occurrence and went quadratic on long letter runs.
+    r"|(?<![a-z])(?:(?!haem)[a-z])*haem[a-z]*?"
+    r"(?:[a-np-z]us|tica|ticum|phila|ans|bacter|aceae|ida)(?![a-z])"
+)
+# One case-insensitive pass. The taxon group comes first so a whole taxon
+# name is consumed (and kept) before any stem inside it can match; each pair
+# is its own group so the replacement is looked up by which group matched.
 _BRITISH_SPELLING_RE = re.compile(
-    "|".join(f"({british})" for british, _ in _BRITISH_TO_AMERICAN), re.IGNORECASE
+    f"(?P<taxon>{_TAXON_NAME})|"
+    + "|".join(f"({british})" for british, _ in _BRITISH_TO_AMERICAN),
+    re.IGNORECASE,
 )
 
 
@@ -198,10 +218,16 @@ def normalize_spelling(text: str) -> str:
     before building a live OLS/MONDO search query, so a British-spelled term
     in the source paper matches the same lookup entries and search results an
     American-spelled one would. Not currently called by host_species.py or
-    sequencing_type.py.
+    sequencing_type.py. Latin taxon names such as Faecalibacterium and
+    Haemophilus influenzae are left as written (see _TAXON_NAME).
     """
     return _BRITISH_SPELLING_RE.sub(
-        lambda m: _BRITISH_TO_AMERICAN[m.lastindex - 1][1], text
+        lambda m: (
+            m.group(0)
+            if m.group("taxon") is not None
+            else _BRITISH_TO_AMERICAN[m.lastindex - 2][1]
+        ),
+        text,
     )
 
 

@@ -36,8 +36,12 @@ from .constants import EXTRACTION_PROMPT, FIELD_KEYS
 # ---------------------------------------------------------------------------
 
 _DISEASE_SUFFIX = r"(?:syndrome|disease|disorder|infection|cancer|carcinoma|diabetes|colitis|arthritis)"
-# A single word (letters/digits/internal hyphens only - no spaces).
-_WORD = r"[a-z0-9][a-z0-9\-]*"
+# A single word (letters/digits/internal hyphens only - no spaces). An
+# apostrophe (' or ’) between two word characters is part of the word, so a
+# possessive name ("crohn's disease") is matched whole instead of from the "s"
+# after the apostrophe ("s disease"). A leading or trailing apostrophe (an
+# opening quote, a plural possessive such as "patients'") is not.
+_WORD = r"[a-z0-9][a-z0-9\-]*(?:['’][a-z0-9][a-z0-9\-]*)*"
 # Common non-disease-modifier words explicitly excluded from the "filler"
 # slot below. A word-count bound alone (e.g. up to 4 filler words) isn't
 # enough: re.search takes the leftmost starting position that satisfies the
@@ -58,7 +62,12 @@ _DISEASE_PHRASE_PATTERNS = (
         rf"\b(?:patients?|individuals?|subjects?)\s+(?:with|diagnosed with|suffering from)\s+"
         rf"((?:{_FILLER}\s+){{0,3}}{_DISEASE_SUFFIX})\b"
     ),
-    re.compile(rf"\b((?:{_FILLER}\s+){{0,3}}{_DISEASE_SUFFIX})\s+patients?\b"),
+    # The lookbehind stops a match starting inside a word after its
+    # apostrophe when the word itself can't be filler (a stopword in "that's",
+    # a non-ASCII stem in "sjögren's"), which would return "s syndrome".
+    re.compile(
+        rf"\b(?<!\w['’])((?:{_FILLER}\s+){{0,3}}{_DISEASE_SUFFIX})\s+patients?\b"
+    ),
 )
 
 

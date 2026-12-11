@@ -71,8 +71,8 @@ def test_host_species_ambiguity_rules():
         ("oestrus oestradiol", "estrus estradiol"),
         ("Estonia", "Estonia"),
         ("oesophagus", "esophagus"),
-        # Current behavior: the "faecal" stem also rewrites the genus name.
-        ("Faecalibacterium", "fecalibacterium"),
+        # Genus names keep their official spelling.
+        ("Faecalibacterium", "Faecalibacterium"),
     ],
 )
 def test_normalize_spelling(british, american):
