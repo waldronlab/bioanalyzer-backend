@@ -967,6 +967,32 @@ def test_cli_screen_default_reasoning_means_provider_default(monkeypatch, tmp_pa
         assert seen.get("reasoning_effort", "missing") == expected
 
 
+def test_cli_screen_stdout_is_only_the_csv(monkeypatch, tmp_path, capsys):
+    """Regression: without --output the CSV goes to stdout, so status lines
+    must go to stderr; `screen ... > out.csv` used to mix them into the CSV."""
+    from scripts import cli as cli_mod
+    from app.services import fast_screen as fs_mod
+
+    result = {**fs._base_record("123", _record()), "status": fs.STATUS_OK}
+
+    async def fake_screen_pmids(pmids, *, on_result=None, **kw):
+        on_result(result)
+        return [result]
+
+    monkeypatch.setattr(
+        cli_mod.BioAnalyzerCLI, "_screen_deps_available", staticmethod(lambda: True)
+    )
+    monkeypatch.setattr(fs_mod, "screen_pmids", fake_screen_pmids)
+    pmids = tmp_path / "p.txt"
+    pmids.write_text("123\n", encoding="utf-8")
+    cli = cli_mod.BioAnalyzerCLI()
+    capsys.readouterr()
+    assert cli.screen_papers(_screen_args(pmids_file=str(pmids))) is True
+    out, err = capsys.readouterr()
+    assert out == fs.render_csv([result])
+    assert "screening 1" in err and "📊" in err
+
+
 def test_cli_screen_requires_exactly_one_source():
     from scripts.cli import BioAnalyzerCLI
 

@@ -693,10 +693,10 @@ class BioAnalyzerCLI:
         the Docker image, or a full local install); otherwise re-run the same
         command inside the bioanalyzer-package image, as `run table` does."""
         if not args.query and not args.pmids_file:
-            print("❌ Give --query or --pmids-file.")
+            _progress("❌ Give --query or --pmids-file.")
             return False
         if args.query and args.pmids_file:
-            print("❌ Give either --query or --pmids-file, not both.")
+            _progress("❌ Give either --query or --pmids-file, not both.")
             return False
         if self._screen_deps_available():
             return self._screen_in_process(args)
@@ -704,8 +704,8 @@ class BioAnalyzerCLI:
 
     def _screen_in_docker(self, args: argparse.Namespace) -> bool:
         if not self.check_docker() or not self.check_image():
-            print("❌ screen needs the app dependencies or the Docker image.")
-            print("   Run: BioAnalyzer build")
+            _progress("❌ screen needs the app dependencies or the Docker image.")
+            _progress("   Run: BioAnalyzer build")
             return False
         mounts: dict[str, str] = {}
 
@@ -758,7 +758,7 @@ class BioAnalyzerCLI:
             self.image_name,
             *inner,
         ]
-        print("🐳 Running screen in the bioanalyzer-package image...", flush=True)
+        _progress("🐳 Running screen in the bioanalyzer-package image...")
         return subprocess.run(cmd, cwd=project_root).returncode == 0
 
     def _screen_in_process(self, args: argparse.Namespace) -> bool:
@@ -789,21 +789,21 @@ class BioAnalyzerCLI:
                     seed=args.seed,
                     max_n=args.max,
                 )
-                print(f"🔍 PubMed: {hits} hit(s); screening {len(pmids)}")
+                _progress(f"🔍 PubMed: {hits} hit(s); screening {len(pmids)}")
             else:
                 loaded = self.load_pmids_from_file(args.pmids_file)
                 pmids = fs.select_pmids(
                     loaded, sample=args.sample, seed=args.seed, max_n=args.max
                 )
-                print(
+                _progress(
                     f"📁 {len(loaded)} PMID(s) in {args.pmids_file}; "
                     f"screening {len(pmids)}"
                 )
         except Exception as e:
-            print(f"❌ Could not get PMIDs: {mask_exception_message(e)}")
+            _progress(f"❌ Could not get PMIDs: {mask_exception_message(e)}")
             return False
         if not pmids:
-            print("❌ No PMIDs to screen.")
+            _progress("❌ No PMIDs to screen.")
             return False
 
         total = len(pmids)
@@ -813,10 +813,9 @@ class BioAnalyzerCLI:
             done[0] += 1
             mark = "✅" if result.get("status") == fs.STATUS_OK else "❌"
             if result.get("status") != fs.STATUS_OK or done[0] % 25 == 0:
-                print(
+                _progress(
                     f"[{done[0]}/{total}] {mark} PMID {result['pmid']}"
-                    + (f": {result['error']}" if result.get("error") else ""),
-                    flush=True,
+                    + (f": {result['error']}" if result.get("error") else "")
                 )
 
         with fs.ResultWriter(args.output, args.jsonl) as writer:
@@ -841,10 +840,10 @@ class BioAnalyzerCLI:
         if not args.output:
             print(fs.render_csv(results), end="")
         else:
-            print(f"💾 CSV: {args.output}")
+            _progress(f"💾 CSV: {args.output}")
         if args.jsonl:
-            print(f"💾 JSONL: {args.jsonl}")
-        print("📊 " + json.dumps(fs.summarize(results)))
+            _progress(f"💾 JSONL: {args.jsonl}")
+        _progress("📊 " + json.dumps(fs.summarize(results)))
         return True
 
     # ------------------------------------------------------------------
