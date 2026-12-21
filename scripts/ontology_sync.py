@@ -10,7 +10,10 @@ Background: a 2026-08 production-readiness pass measured (via a live HEAD
 request against the public semantic-sql bucket) these compressed download
 sizes and confirmed all are live and fetchable - all 9 have since been
 fully synced and verified against real data (see
-docs/GROUNDING_ARCHITECTURE.md):
+docs/GROUNDING_ARCHITECTURE.md). That measurement used the raw
+`bbop-sqlite` S3 bucket, retired 2026-08-28; downloads now come from
+semantic-sql's CDN (`SEMANTIC_SQL_BASE_URL` in
+app/normalization/grounding/seed.py), which serves the same files:
 
     efo         241 MB
     mondo       225 MB

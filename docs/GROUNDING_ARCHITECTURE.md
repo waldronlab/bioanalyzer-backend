@@ -177,6 +177,13 @@ Local database file: `ontology_store/ontology_store.db`, **1.6 GB**,
 row count exactly for every one (verified by direct query, not trusted
 from the metadata table alone).
 
+"bbop-sqlite S3" in the Source column records where this 2026-08-09 sync
+actually downloaded from (`ontology_meta.source` still holds those URLs).
+That bucket was retired on 2026-08-28 and now returns 403; any re-sync
+since then downloads the same files from semantic-sql's CDN,
+`https://semanticsql.berkeleybop.io` (see `SEMANTIC_SQL_BASE_URL` in
+`app/normalization/grounding/seed.py`, issue #124).
+
 **Root/branch strategy**: `app/normalization/grounding/roots.py`. Three
 tiers - `ROOTS` (8 real, live-verified single roots: EFO/MONDO/UBERON/
 NCBITaxon/DOID/HP/CHEBI, used by `ground()`'s branch check),
@@ -187,8 +194,10 @@ check against, documented per-ontology in `roots.py`'s module
 docstring, not a gap).
 
 **Synchronization mechanism**: `scripts/ontology_sync.py`, real
-downloads from `bbop-sqlite`'s S3-hosted semantic-sql `.db.gz` dumps (7
-ontologies) plus local sync paths for ChEBI/NCIT/MeSH. Idempotent -
+downloads of semantic-sql's `.db.gz` dumps from its CDN,
+`https://semanticsql.berkeleybop.io` (7 ontologies; originally the
+now-retired `bbop-sqlite` S3 bucket) plus local sync paths for
+ChEBI/NCIT/MeSH. Idempotent -
 `test_local_backend_resync_does_not_duplicate_synonyms_or_edges` and
 `test_build_seed_store_is_idempotent` both pass; directly verified via
 0 duplicate `(ontology, curie)` pairs and 0 duplicate `(ontology,

@@ -1265,3 +1265,140 @@ class TestAnalyzePaperWithRag:
         mock_get_cache.side_effect = RuntimeError("boom")
         result = await analyze_paper_with_rag("12345678")
         assert result is None
+
+
+class TestNonObjectAndNonStringLLMOutput:
+    """Regression: valid-but-wrong-shape JSON from the LLM crashed the paper.
+
+    `_parse_json_object` returned whatever json.loads gave (list/str/int), and
+    `payload["_source"] = ...` then raised TypeError; list/number values in
+    `*_raw` fields raised TypeError inside the normalizers.
+    """
+
+    @pytest.mark.parametrize("raw", ['"n/a"', "42", "true", "null", "[1, 2]"])
+    def test_non_object_json_yields_empty_payload(self, raw):
+        assert _parse_json_object(raw) == {}
+
+    def test_object_inside_array_is_recovered(self):
+        assert _parse_json_object('[{"host_species_raw": "human"}]') == {
+            "host_species_raw": "human"
+        }
+
+    def test_list_and_number_raw_values_are_coerced_not_crashing(self):
+        from app.services.bugsigdb_analyzer.field_extraction import (
+            _field_results_from_unified_payload,
+        )
+
+        fields = _field_results_from_unified_payload(
+            {
+                "host_species_raw": ["human", "mouse"],
+                "body_site_raw": ["feces"],
+                "condition_raw": ["Crohn's disease", "ulcerative colitis"],
+                "sequencing_type_raw": ["16S rRNA"],
+                "sample_size_raw": 120,
+            }
+        )
+        # Same as the prompt's string forms: "human and mouse", conditions[0].
+        expected = _field_results_from_unified_payload(
+            {
+                "host_species_raw": "human and mouse",
+                "body_site_raw": "feces",
+                "condition_raw": "Crohn's disease",
+                "sequencing_type_raw": "16S rRNA",
+                "sample_size_raw": "120",
+            }
+        )
+        for key in ("host_species", "body_site", "condition", "sequencing_type"):
+            assert fields[key]["value"] == expected[key]["value"], key
+            assert fields[key]["status"] == expected[key]["status"], key
+        assert fields["sample_size"]["value"] == "120"
+
+    @pytest.mark.parametrize("junk", [True, {"a": 1}, [], [None, ""]])
+    def test_valueless_raw_values_become_absent(self, junk):
+        from app.services.bugsigdb_analyzer.field_extraction import (
+            _field_results_from_unified_payload,
+        )
+
+        fields = _field_results_from_unified_payload({"host_species_raw": junk})
+        assert fields["host_species"]["status"] == "ABSENT"
+
+
+class TestHumanHostOverrideGuard:
+    """Regression: the "assume human" override only checked for mouse/rat, so a
+    study of another animal that mentions "controls"/"subjects" got Homo
+    sapiens (PRESENT, NCBITaxon:9606) when the LLM left host ABSENT."""
+
+    ABSENT = {
+        "host_species": {
+            "value": "",
+            "status": "ABSENT",
+            "confidence": 0.0,
+            "mapping_tier": "none",
+        }
+    }
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Zebrafish larvae were reared; control groups were compared.",
+            "Weaned piglets and control subjects were sampled.",
+            "Faecal samples from guinea pigs and controls were sequenced.",
+            "Broiler chickens were compared with control birds.",
+            "Rhesus macaques and control animals were studied.",
+            "Golden hamsters were infected; controls were mock-treated.",
+        ],
+    )
+    def test_non_human_studies_are_not_forced_to_human(self, text):
+        result = _postprocess_field_results(dict(self.ABSENT), text)
+        assert result["host_species"]["status"] == "ABSENT"
+
+    def test_human_override_is_review_tier_not_ungrounded(self):
+        result = _postprocess_field_results(
+            dict(self.ABSENT), "30 patients and 20 healthy controls were enrolled."
+        )
+        host = result["host_species"]
+        assert host["value"] == "Homo sapiens"
+        assert host["ontology_id"] == "NCBITaxon:9606"
+        assert host["mapping_tier"] == "review"
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            # Food, pet and disease words must not block the human fallback:
+            # recall on human studies matters more for this tool.
+            "Participants who ate chicken and drank cow's milk were compared "
+            "with controls.",
+            "Dog ownership was recorded for all patients.",
+            "Patients hospitalised during the swine flu pandemic were enrolled.",
+            "Unlike murine models, our 40 human subjects showed no change.",
+        ],
+    )
+    def test_human_studies_mentioning_animals_keep_the_fallback(self, text):
+        result = _postprocess_field_results(dict(self.ABSENT), text)
+        assert result["host_species"]["value"] == "Homo sapiens"
+
+    def test_patients_in_text_without_animals_still_patched(self):
+        result = _postprocess_field_results(
+            dict(self.ABSENT), "Stool from volunteers was sequenced."
+        )
+        assert result["host_species"]["value"] == "Homo sapiens"
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("We enrolled subjects (n = 1,234) and used 16S.", 1234),
+        ("A cohort of 1,234 participants and 20 controls.", 1234),
+        ("Twelve patients (n = 12) were sequenced.", 12),
+        # Original 5-digit cap kept: population/GWAS cohorts read as before.
+        ("Population-based cohort (n = 129,155) and 40 patients.", 129),
+    ],
+)
+def test_heuristic_sample_size_keeps_thousands_separators(text, expected):
+    """Regression: `\\d{1,5}\\b` read "n = 1,234" as 1 and "1,234 participants"
+    as 234 in the regex fallback."""
+    from app.services.bugsigdb_analyzer.field_extraction import (
+        _heuristic_payload_from_text,
+    )
+
+    assert _heuristic_payload_from_text(text)["sample_size_raw"] == expected

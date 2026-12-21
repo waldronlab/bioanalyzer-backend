@@ -8,6 +8,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.utils.credential_masking import mask_exception_message
+from app.utils.llm_response import (
+    is_llm_error_response as _is_llm_failure,
+    looks_like_llm_error_text as _looks_like_llm_error_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +134,13 @@ Summary should:
         if cache_file.exists():
             try:
                 with open(cache_file, "r") as f:
-                    return json.load(f)
+                    data = json.load(f)
+                # Entries written before LLM error text was detected (see
+                # _is_llm_failure) hold the provider's error message as the
+                # "summary"; summaries have no TTL, so treat those as misses.
+                if _looks_like_llm_error_text(data.get("summary", "")):
+                    return None
+                return data
             except Exception as e:
                 logger.warning(
                     "Failed to load cached summary: %s", mask_exception_message(e)
@@ -183,6 +193,9 @@ Summary should:
         summary_text = ""
         key_points = []
         confidence = 0.5
+        # Only a real LLM summary is cached. Summaries have no TTL, so caching
+        # a fallback would pin it even after the provider recovers.
+        llm_summarized = False
 
         if self.summary_llm:
             try:
@@ -191,8 +204,21 @@ Summary should:
                     temperature=self.config.temperature,
                     timeout=GEMINI_TIMEOUT,
                 )
-                summary_text = response.get("text", "")
-                confidence = response.get("confidence", 0.5)
+                if _is_llm_failure(response):
+                    # LLMProviderManager.chat() does not raise on provider
+                    # errors/timeouts: it returns {"text": "Error: ...",
+                    # "error": ...}. Using that text as the summary fed the
+                    # error message to the extractor as if it were paper text.
+                    logger.warning(
+                        "Summary LLM returned an error for chunk %s; "
+                        "using key-sentence fallback",
+                        chunk_id,
+                    )
+                    summary_text = self._extract_key_sentences(chunk_text, query)
+                else:
+                    summary_text = response.get("text", "")
+                    confidence = response.get("confidence", 0.5)
+                    llm_summarized = True
             except Exception as e:
                 logger.error("Summary LLM failed: %s", mask_exception_message(e))
                 # Fallback to simple extraction
@@ -223,15 +249,16 @@ Summary should:
         )
 
         # Cache the summary
-        self._save_cached_summary(
-            cache_key,
-            {
-                "summary": summary_text,
-                "relevance_score": relevance_score,
-                "key_points": key_points,
-                "confidence": confidence,
-            },
-        )
+        if llm_summarized:
+            self._save_cached_summary(
+                cache_key,
+                {
+                    "summary": summary_text,
+                    "relevance_score": relevance_score,
+                    "key_points": key_points,
+                    "confidence": confidence,
+                },
+            )
 
         return chunk_summary
 

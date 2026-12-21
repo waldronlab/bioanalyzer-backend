@@ -39,13 +39,16 @@ DEFAULT_VOCAB_PATH = (
 )
 
 
+_DROP_APOSTROPHES = str.maketrans("", "", "'’`")
+
+
 def _key(text: str) -> str:
     """Case/punctuation/whitespace-insensitive key for exact label equality
     ("Parkinson's disease" == "parkinsons disease" == "PARKINSON'S DISEASE").
     Apostrophes are dropped rather than turned into a space, so the
     possessive and non-possessive spellings meet."""
-    text = re.sub(r"['’`]", "", text.casefold())
-    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", text)).strip()
+    text = text.casefold().translate(_DROP_APOSTROPHES)
+    return re.sub(r"[^a-z0-9]+", " ", text).strip()
 
 
 class BugSigDBVocabulary:

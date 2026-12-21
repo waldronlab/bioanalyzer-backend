@@ -494,3 +494,35 @@ class TestChunkReRanker:
 
         reasoning = reranker._extract_reasoning("No reasoning here")
         assert reasoning is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error_response",
+    [
+        # Exactly what LLMProviderManager.chat() returns instead of raising.
+        {"text": "Error: litellm.RateLimitError: 429 quota", "error": "429"},
+        {"text": "Request timed out after 60 seconds", "error": "timeout"},
+    ],
+)
+async def test_llm_error_response_falls_back_like_an_exception(
+    sample_chunks, error_response
+):
+    """Regression: error text was scored as relevance ("429" -> 10.0)."""
+
+    async def _rerank_with(chat_mock):
+        with patch("app.services.chunk_reranking.LLMProviderManager"):
+            reranker = ChunkReRanker(rerank_method="llm")
+        reranker.llm_manager = Mock(chat=chat_mock)
+        ranked = await reranker.rerank_chunks(
+            chunks=sample_chunks, query="host species"
+        )
+        return {r.chunk.text: r.relevance_score for r in ranked}
+
+    from_error_text = await _rerank_with(AsyncMock(return_value=error_response))
+    from_exception = await _rerank_with(AsyncMock(side_effect=Exception("boom")))
+
+    assert from_error_text == from_exception
+    # Before the fix every chunk scored the error's "429"/"60" (clipped to
+    # 10/10), so all were tied at the top; the keyword fallback separates them.
+    assert min(from_error_text.values()) < 1.0

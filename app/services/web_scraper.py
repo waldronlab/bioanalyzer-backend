@@ -15,7 +15,13 @@ from bs4 import BeautifulSoup
 from html2text import html2text
 
 from app.utils.credential_masking import mask_exception_message, mask_string
-from app.utils.url_safety import UnsafeURLError, assert_public_url, safe_aiohttp_get
+from app.utils.url_safety import (
+    UnsafeURLError,
+    assert_public_url,
+    public_only_session,
+    read_limited,
+    safe_aiohttp_get,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -39,11 +45,22 @@ class WebScraperService:
         download_dir: str = "downloads",
         max_file_size_mb: int = 50,
         timeout: int = 30,
+        max_total_download_mb: Optional[int] = None,
     ):
-        """Initialize web scraper."""
+        """Initialize web scraper.
+
+        ``max_file_size_mb`` caps the page itself and each linked file;
+        ``max_total_download_mb`` (None = no cap) caps all linked files
+        together, so a page linking thousands of files can't fill the disk.
+        """
         self.download_dir = self._ensure_writable_directory(download_dir)
         self.max_file_size = max_file_size_mb * 1024 * 1024
         self.timeout = timeout
+        self.max_total_bytes = (
+            None
+            if max_total_download_mb is None
+            else max_total_download_mb * 1024 * 1024
+        )
 
         self.downloadable_extensions = {
             ".pdf",
@@ -130,13 +147,12 @@ class WebScraperService:
             logger.info(f"Scraping URL: {clean_url}")
 
             html_content = await self._fetch_html(clean_url)
-            soup = BeautifulSoup(html_content, "html.parser")
-
-            # Extract links before conversion
-            links = self._extract_links(soup, clean_url)
-
-            # Convert to markdown using html2text (Paper-QA pattern)
-            markdown = html2text(html_content)
+            # Parsing is pure CPU work (seconds to minutes for a large page)
+            # and blocked the event loop: every other request, /health
+            # included, waited for it. Same calls, run in a worker thread.
+            links, markdown = await asyncio.to_thread(
+                self._parse_page, html_content, clean_url
+            )
 
             # Extract and categorize links
             image_urls = [link for link in links if self._is_image_url(link)]
@@ -167,9 +183,9 @@ class WebScraperService:
     async def _fetch_html(self, url: str) -> str:
         """Fetch HTML content from URL with proper headers."""
         try:
-            assert_public_url(url)
+            await asyncio.to_thread(assert_public_url, url)
         except UnsafeURLError as e:
-            raise ValueError(f"Refusing to fetch unsafe URL: {e}")
+            raise ValueError(f"Refusing to fetch unsafe URL: {e}") from e
 
         # Set headers to mimic a real browser request
         headers = {
@@ -182,22 +198,35 @@ class WebScraperService:
         }
 
         try:
-            async with aiohttp.ClientSession(headers=headers) as session:
+            async with public_only_session(headers=headers) as session:
                 async with safe_aiohttp_get(
                     session, url, timeout=aiohttp.ClientTimeout(total=self.timeout)
                 ) as response:
                     response.raise_for_status()
-                    return await response.text()
-        except asyncio.TimeoutError:
+                    # Capped read: response.text() buffered any size of page.
+                    body = await read_limited(response, self.max_file_size)
+                    charset = getattr(response, "charset", None) or "utf-8"
+                    try:
+                        return body.decode(charset, errors="replace")
+                    except LookupError:  # unknown charset name
+                        return body.decode("utf-8", errors="replace")
+        except asyncio.TimeoutError as e:
             raise TimeoutError(
                 f"Request to {url} timed out after {self.timeout} seconds"
-            )
+            ) from e
         except aiohttp.ClientError as e:
-            raise ConnectionError(f"Failed to fetch {url}: {str(e)}")
+            raise ConnectionError(f"Failed to fetch {url}: {str(e)}") from e
         except Exception as e:
             raise RuntimeError(
                 f"Error fetching {url}: {str(e) if str(e) else type(e).__name__}"
-            )
+            ) from e
+
+    def _parse_page(self, html_content: str, base_url: str) -> tuple[list[str], str]:
+        """(links, markdown) for a page: link extraction, then html2text."""
+        soup = BeautifulSoup(html_content, "html.parser")
+        links = self._extract_links(soup, base_url)
+        # Convert to markdown using html2text (Paper-QA pattern)
+        return links, html2text(html_content)
 
     def _extract_links(self, soup: BeautifulSoup, base_url: str) -> list[str]:
         """Extract all links from HTML."""
@@ -256,14 +285,28 @@ class WebScraperService:
             "Connection": "keep-alive",
         }
 
-        async with aiohttp.ClientSession(headers=headers) as session:
+        total_bytes = 0
+        async with public_only_session(headers=headers) as session:
             for url in file_urls:
+                if self.max_total_bytes is not None:
+                    remaining = self.max_total_bytes - total_bytes
+                    if remaining <= 0:
+                        logger.warning(
+                            "Download budget of %d bytes used up; skipping "
+                            "the remaining %d file link(s)",
+                            self.max_total_bytes,
+                            len(file_urls) - len(downloaded),
+                        )
+                        break
+                else:
+                    remaining = None
                 try:
                     downloaded_file = await self._download_single_file(
-                        session, url, base_url
+                        session, url, base_url, max_bytes=remaining
                     )
                     if downloaded_file:
                         downloaded.append(downloaded_file)
+                        total_bytes += downloaded_file["size"]
                 except Exception as e:
                     logger.warning(
                         "Failed to download %s: %s", url, mask_exception_message(e)
@@ -273,11 +316,20 @@ class WebScraperService:
         return downloaded
 
     async def _download_single_file(
-        self, session: aiohttp.ClientSession, url: str, base_url: str
+        self,
+        session: aiohttp.ClientSession,
+        url: str,
+        base_url: str,
+        max_bytes: Optional[int] = None,
     ) -> Optional[dict]:
-        """Download a single file."""
+        """Download a single file (at most ``max_bytes``, else ``max_file_size``)."""
+        limit = (
+            self.max_file_size
+            if max_bytes is None
+            else min(self.max_file_size, max_bytes)
+        )
         try:
-            assert_public_url(url)
+            await asyncio.to_thread(assert_public_url, url)
         except UnsafeURLError as e:
             logger.warning(
                 "Skipping unsafe download URL %s: %s", url, mask_exception_message(e)
@@ -292,7 +344,11 @@ class WebScraperService:
 
                 # Check file size
                 content_length = response.headers.get("content-length")
-                if content_length and int(content_length) > self.max_file_size:
+                if (
+                    content_length
+                    and str(content_length).isdigit()
+                    and int(content_length) > limit
+                ):
                     logger.warning(
                         f"Skipping {url}: file too large "
                         f"({int(content_length) / 1024 / 1024:.2f} MB)"
@@ -302,6 +358,14 @@ class WebScraperService:
                 # Generate filename
                 filename = self._generate_filename(url)
                 file_path = self.download_dir / filename
+                if file_path.exists():
+                    # Two links with the same file name (e.g. supplement.pdf
+                    # from two sites) must not overwrite each other.
+                    import hashlib
+
+                    url_hash = hashlib.sha256(url.encode()).hexdigest()[:8]
+                    filename = f"{file_path.stem}_{url_hash}{file_path.suffix}"
+                    file_path = self.download_dir / filename
 
                 # Ensure parent directory exists and is writable
                 try:
@@ -315,8 +379,13 @@ class WebScraperService:
                     )
                     return None
 
-                # Download file
-                content = await response.read()
+                # Download file (streamed and capped; Content-Length can be
+                # missing or wrong)
+                try:
+                    content = await read_limited(response, limit)
+                except ValueError as e:
+                    logger.warning("Skipping %s: %s", url, mask_exception_message(e))
+                    return None
                 try:
                     file_path.write_bytes(content)
                 except (OSError, PermissionError) as e:

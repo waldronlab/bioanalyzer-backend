@@ -67,6 +67,7 @@ from app.normalization.grounding.ols_backend import OLSBackend
 from app.normalization.bugsigdb_vocabulary import get_vocabulary
 from app.normalization.grounding.roots import ROOTS, prefix_of
 from app.normalization.types import NormalizedTerm
+from app.utils.credential_masking import mask_exception_message
 
 logger = logging.getLogger(__name__)
 
@@ -87,9 +88,26 @@ def _build_default_backend() -> GroundingBackend:
         )
 
         db_path = os.getenv("LOCAL_ONTOLOGY_DB_PATH", DEFAULT_DB_PATH)
-        local = LocalOntologyBackend(db_path=db_path)
         if mode == "local":
-            return local
+            # Explicitly offline: no fallback to silently go online with.
+            return LocalOntologyBackend(db_path=db_path)
+        try:
+            local = LocalOntologyBackend(db_path=db_path)
+        except Exception as e:
+            # This runs at import time (_DEFAULT_BACKEND below), so an error
+            # here stopped field_extraction, and with it the API, from
+            # importing at all. Real causes: DuckDB's exclusive file lock held
+            # by another process (a second uvicorn worker, a CLI/benchmark
+            # script, ontology_sync.py), or an unwritable store directory.
+            # "chain" with an unusable local store is equivalent to "ols"
+            # (the empty-store case above), so degrade to that.
+            logger.warning(
+                "Local ontology store %r unavailable (%s); grounding falls "
+                "back to OLS only",
+                db_path,
+                mask_exception_message(e),
+            )
+            return OLSBackend()
         from app.normalization.grounding.chain import ChainedBackend
 
         return ChainedBackend([local, OLSBackend()])
