@@ -388,9 +388,9 @@ def test_coerce_payload_validates_regions_and_categories():
         {"term": "saliva", "region": "mouth"},
     ]
     assert out["conditions"] == [
-        {"term": "colitis", "category": "digestive disease"},
-        {"term": "dextran sulfate sodium", "category": None},
-        {"term": "age", "category": "host characteristic"},
+        {"term": "colitis", "category": "digestive disease", "taxa_differ": None},
+        {"term": "dextran sulfate sodium", "category": None, "taxa_differ": None},
+        {"term": "age", "category": "host characteristic", "taxa_differ": None},
     ]
     assert out["invalid_labels"] == [
         "region:hepatic",
@@ -407,6 +407,127 @@ def test_coerce_payload_handles_missing_and_wrong_types():
     assert out["body_sites"] == [{"term": "skin", "region": "skin"}]
 
 
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        (True, True),
+        (False, False),
+        ("true", True),
+        ("No", False),
+        (None, None),
+        ("null", None),
+        ("unclear", None),
+        (1, True),
+        (0, False),
+        (1.0, True),
+        (0.0, False),
+        (2, None),
+        ("partly", None),
+    ],
+)
+def test_taxa_differ_is_true_false_or_none(raw, expected):
+    out = fs.coerce_payload(
+        {
+            "conditions": [
+                {"term": "delivery mode", "category": None, "taxa_differ": raw}
+            ]
+        }
+    )
+    assert out["conditions"][0]["taxa_differ"] is expected
+
+
+def test_repeated_condition_keeps_taxa_differ_true_if_any_copy_says_so():
+    out = fs.coerce_payload(
+        {
+            "conditions": [
+                {"term": "delivery mode", "taxa_differ": None},
+                {"term": "Delivery mode", "taxa_differ": False},
+                {"term": "delivery mode", "taxa_differ": True},
+            ]
+        }
+    )
+    assert len(out["conditions"]) == 1
+    assert out["conditions"][0]["taxa_differ"] is True
+    # A later null never erases an earlier explicit False.
+    kept = fs.coerce_payload(
+        {
+            "conditions": [
+                {"term": "infant sex", "taxa_differ": False},
+                {"term": "infant sex", "taxa_differ": None},
+            ]
+        }
+    )["conditions"]
+    assert kept[0]["taxa_differ"] is False
+
+
+def test_sample_sources_are_validated_and_synonyms_mapped():
+    out = fs.coerce_payload(
+        {
+            "sample_sources": [
+                "Human",
+                "in vitro",
+                "environmental",
+                "martian",
+                "human",
+                None,
+                "mice",
+                "Plants",
+                "in-vitro",
+            ]
+        }
+    )
+    assert out["sample_sources"] == [
+        "human",
+        "in_vitro",
+        "environment",
+        "animal",
+        "plant",
+    ]
+    assert out["invalid_labels"] == [
+        "source:environmental->environment",
+        "source:martian",
+        "source:mice->animal",
+        "source:Plants->plant",
+    ]
+    assert fs.coerce_payload({})["sample_sources"] == []
+    assert fs.coerce_payload({"sample_sources": "plant"})["sample_sources"] == ["plant"]
+
+
+@pytest.mark.parametrize("raw", ["in vivo", "in_vivo", "planet", "fod", "plan"])
+def test_sample_sources_never_guess_a_near_miss(raw):
+    """Regression: fuzzy matching on six short keys mapped "in vivo" (host
+    samples) to in_vitro and noise like "planet" to plant."""
+    out = fs.coerce_payload({"sample_sources": [raw]})
+    assert out["sample_sources"] == []
+    assert out["invalid_labels"] == [f"source:{raw}"]
+
+
+def test_csv_lists_a_condition_term_once():
+    """The same term with two labels (model vs table) is one search tag."""
+    result = {
+        **fs._base_record("1", None),
+        "conditions": [
+            {"term": "delivery mode", "category": None, "taxa_differ": True},
+            {"term": "delivery mode", "category": "other disease", "taxa_differ": True},
+        ],
+    }
+    row = fs.csv_row(result)
+    assert row["Condition tags"] == "delivery mode"
+    assert row["Condition tags (taxa differ)"] == "delivery mode"
+
+
+def test_prompt_lists_sample_sources_and_asks_for_factors_without_a_signature():
+    prompt = fs.build_prompt({"title": "T"})
+    for key in fs.SOURCE_KEYS:
+        assert f"- {key}: " in prompt
+    # Regression: unflagged papers came back with no condition tags (about
+    # 60% of them), so they could not be found by topic, and every one got
+    # confidence 0.0, so no "maybe" band could be read off.
+    assert "whether or not signature.present is true" in prompt
+    assert "When present is false,\n  confidence is 0.4, 0.2 or 0.0." in prompt
+    assert '"taxa_differ": <true, false or null>' in prompt
+
+
 def test_reviewed_table_term_overrides_the_model_label():
     """A term that is in the reviewed table gets the table's value, so a
     prediction is classified like the same curated BugSigDB term."""
@@ -418,7 +539,11 @@ def test_reviewed_table_term_overrides_the_model_label():
     )
     assert out["body_sites"] == [{"term": "saliva", "region": "mouth"}]
     assert out["conditions"] == [
-        {"term": "asthma", "category": "immune or allergic disease"}
+        {
+            "term": "asthma",
+            "category": "immune or allergic disease",
+            "taxa_differ": None,
+        }
     ]
 
 
@@ -435,7 +560,11 @@ def test_model_label_kept_for_terms_outside_the_table():
     )
     assert out["body_sites"] == [{"term": "rectal swab of piglets", "region": "skin"}]
     assert out["conditions"] == [
-        {"term": "years since diagnosis", "category": "study design or method"}
+        {
+            "term": "years since diagnosis",
+            "category": "study design or method",
+            "taxa_differ": None,
+        }
     ]
 
 
@@ -639,9 +768,20 @@ def test_csv_column_order_and_content():
         ],
         "body_regions": ["gut", "breast"],
         "conditions": [
-            {"term": "caesarean section", "category": "pregnancy, birth or early life"}
+            {
+                "term": "caesarean section",
+                "category": "pregnancy, birth or early life",
+                "taxa_differ": True,
+            },
+            {
+                "term": "infant sex",
+                "category": "host characteristic",
+                "taxa_differ": False,
+            },
+            {"term": "feeding", "category": "diet", "taxa_differ": None},
         ],
         "condition_categories": ["pregnancy, birth or early life"],
+        "sample_sources": ["human"],
     }
     text = fs.render_csv([result])
     rows = list(csv.reader(io.StringIO(text)))
@@ -661,6 +801,8 @@ def test_csv_column_order_and_content():
         "Body site tags",
         "Condition tags",
         "Host species tags",
+        "Sample sources",
+        "Condition tags (taxa differ)",
     ]
     row = dict(zip(rows[0], rows[1]))
     assert row["PMID"] == "111"
@@ -669,8 +811,12 @@ def test_csv_column_order_and_content():
     assert row["Signature confidence"] == "0.9"
     assert row["Body regions"] == "gut; breast"
     assert row["Body site tags"] == "meconium; breast milk"
-    assert row["Condition tags"] == "caesarean section"
+    # Every compared factor is searchable; the last column keeps only those
+    # the record says taxa differed by.
+    assert row["Condition tags"] == "caesarean section; infant sex; feeding"
+    assert row["Condition tags (taxa differ)"] == "caesarean section"
     assert row["Host species tags"] == "infants; mothers"
+    assert row["Sample sources"] == "human"
 
 
 def test_csv_row_for_failed_paper_leaves_llm_columns_blank():

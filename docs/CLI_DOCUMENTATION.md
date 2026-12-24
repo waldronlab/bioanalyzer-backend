@@ -342,7 +342,8 @@ request) and one LLM call per abstract, with no ontology lookups and no API
 server. Per paper it reports a likely-signature flag (differential abundance
 reported, and not a review by PubMed publication type), host species, body
 regions and condition categories (the coarse keys in
-`app/normalization/coarse_levels.py`), and the raw tags behind them. Runs in
+`app/normalization/coarse_levels.py`), where the samples came from, and the
+raw tags behind them. Runs in
 the `bioanalyzer-package` image when the app's dependencies aren't installed
 locally.
 
@@ -359,8 +360,20 @@ BioAnalyzer screen (--query/-q TEXT | --pmids-file/-f FILE)
   without `--sample` it keeps the most recent records (highest PMIDs).
 - CSV columns: PMID, Title, Year, Journal, Publication types, Is review,
   Likely signature, Signature confidence, Host species, Body regions,
-  Condition categories, Body site tags, Condition tags, Host species tags
-  (multiple values joined with `; `).
+  Condition categories, Body site tags, Condition tags, Host species tags,
+  Sample sources, Condition tags (taxa differ) (multiple values joined with
+  `; `).
+  - `Condition tags` lists every factor the groups were compared by, whether
+    or not the paper is flagged, so unflagged papers can be found by topic
+    too. `Condition tags (taxa differ)` keeps only the factors the record
+    says taxa differed by. It is advisory: for a few flagged papers (0-5% in
+    the benchmark runs) the model marks no factor, and the column is empty.
+  - `Sample sources` says where the profiled samples came from (human,
+    animal, plant, environment, food, in_vitro). It does not change the flag.
+  - For an unflagged paper, `Signature confidence` is 0.4 when groups'
+    microbiota were compared but no taxa are reported (a signature may be in
+    the full text), 0.2 when nothing was compared or no difference was found,
+    and 0.0 when no microbial community was profiled.
 - `--reasoning-effort` defaults to `disable` (model "thinking" off): on the
   200 benchmark papers and 374 screened papers it gave the same results as
   thinking on, at about a fifth of the time and tokens. `default` leaves it to
@@ -370,7 +383,8 @@ BioAnalyzer screen (--query/-q TEXT | --pmids-file/-f FILE)
   classified like the same curated BugSigDB term; other terms keep the
   model's region/category, and the tables' keyword rules fill any the model
   left out.
-- The JSONL has one full record per paper: the raw LLM payload, latency,
+- The JSONL has one full record per paper, including `sample_sources` and,
+  per condition, `taxa_differ` (true, false or null), plus the raw LLM payload, latency,
   token usage, and `status`/`error` for papers that failed (a failure never
   stops the run).
 
