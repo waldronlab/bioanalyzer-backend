@@ -2,6 +2,8 @@
 
 Results for the changes requested in the review of PR #147. Code: branch `feat/search-recall` at `187ae66`.
 
+> **The fast-mode results here describe the earlier screening prompt.** The prompt changed in #147 at `f869d89`; see `../20261224-fast-screen-prompt-v2-f869d89/` for same-day reruns of the old and new prompts and a meconium table that replaces `deliverables/meconium_searchable_table.csv`. Fast-mode numbers from different days are not comparable: the same old prompt flagged 23 of Chloe's 100 No papers here and 12 on 2026-12-24. The full-pipeline numbers and the blind labelling sheet are unaffected.
+
 | file | what it answers |
 |---|---|
 | `coarse_summary.md` | Recall and precision at body region and condition category, full pipeline vs fast mode, per filter |
