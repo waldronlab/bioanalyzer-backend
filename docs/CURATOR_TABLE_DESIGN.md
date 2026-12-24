@@ -18,7 +18,7 @@
 ## 2. Minimum Fields in the Table
 
 > **Note:** this section originally proposed a Status-per-field + confidence
-> design. The table actually implemented (per Levi Waldron's review) is
+> design. The table actually implemented  is
 > simpler — plain values plus an ontology ID for the three ontology-mapped
 > fields, no Status/Priority/Confidence columns. **`docs/CURATOR_DESK_CSV_FORMAT.md`
 > is the authoritative, current column spec** — the table below reflects it.
@@ -48,7 +48,7 @@
 - **Read-only candidate list** can be the default view; feedback is optional and only saved when the curator submits.  
 - Later we can use this data to recompute accuracy and confusion matrices (real-world benchmarking).
 
----
+----
 
 ## 4. External APIs & Local Storage
 

@@ -241,3 +241,185 @@ class TestPipelinesProvenance:
         assert "context" in seen
         assert seen["context"].startswith("ABSTRACT:")
         assert "30 human patients" in seen["context"]
+
+
+# ---------------------------------------------------------------------------
+# Heuristic-fallback results are not cached / not served from cache
+# ---------------------------------------------------------------------------
+#
+# Regression: when both LLM attempts failed (outage, 429, timeout), the regex
+# heuristic result was stored like a real answer and served for
+# CACHE_VALIDITY_HOURS. The cache read only recomputed all-ABSENT rows, so a
+# heuristic row with any field present stuck for the whole TTL.
+
+
+def _cache_with_row(analysis_data):
+    c = MagicMock()
+    c.get_analysis_result.return_value = {
+        "analysis_data": analysis_data,
+        "timestamp": "2026-01-01T00:00:00",
+    }
+    c.is_cache_valid.return_value = True
+    return c
+
+
+_HEURISTIC_ROW = {
+    "pmid": "12345678",
+    "extraction_source": SOURCE_HEURISTIC,
+    "fields": {
+        "host_species": {"status": "PRESENT", "value": "Homo sapiens"},
+        "body_site": {"status": "ABSENT", "value": ""},
+        "condition": {"status": "ABSENT", "value": ""},
+        "sequencing_type": {"status": "PRESENT", "value": "16S"},
+        "sample_size": {"status": "ABSENT", "value": ""},
+    },
+}
+
+
+@pytest.mark.asyncio
+class TestHeuristicResultsNotCached:
+    @patch("app.services.bugsigdb_analyzer.is_in_bugsigdb", return_value=False)
+    @patch("app.services.bugsigdb_analyzer.get_unified_qa")
+    @patch("app.services.bugsigdb_analyzer.get_pubmed_retriever")
+    @patch("app.services.bugsigdb_analyzer.get_cache_manager")
+    async def test_simple_heuristic_result_is_not_stored(
+        self, mock_cache, mock_retriever, mock_qa, _in_db
+    ):
+        cache = _cache()
+        mock_cache.return_value = cache
+        mock_retriever.return_value = _retriever()
+        mock_qa.return_value = _qa("broken", "still broken")
+
+        result = await analyze_paper_simple("12345678")
+
+        assert result["extraction_source"] == SOURCE_HEURISTIC
+        cache.store_analysis_result.assert_not_called()
+
+    @patch("app.services.bugsigdb_analyzer.is_in_bugsigdb", return_value=False)
+    @patch("app.services.bugsigdb_analyzer.get_unified_qa")
+    @patch("app.services.bugsigdb_analyzer.get_pubmed_retriever")
+    @patch("app.services.bugsigdb_analyzer.get_cache_manager")
+    async def test_simple_llm_result_is_still_stored(
+        self, mock_cache, mock_retriever, mock_qa, _in_db
+    ):
+        cache = _cache()
+        mock_cache.return_value = cache
+        mock_retriever.return_value = _retriever()
+        mock_qa.return_value = _qa(GOOD)
+
+        await analyze_paper_simple("12345678")
+
+        cache.store_analysis_result.assert_called_once()
+
+    @patch("app.services.bugsigdb_analyzer.is_in_bugsigdb", return_value=False)
+    @patch("app.services.bugsigdb_analyzer.get_unified_qa")
+    @patch("app.services.bugsigdb_analyzer.get_pubmed_retriever")
+    @patch("app.services.bugsigdb_analyzer.get_cache_manager")
+    async def test_rag_heuristic_result_is_not_stored(
+        self, mock_cache, mock_retriever, mock_qa, _in_db
+    ):
+        cache = _cache()
+        mock_cache.return_value = cache
+        mock_retriever.return_value = _retriever(full_text="short")
+        mock_qa.return_value = _qa("nope", "nope")
+
+        result = await analyze_paper_with_rag("12345678", use_rag=True)
+
+        assert result["extraction_source"] == SOURCE_HEURISTIC
+        cache.store_analysis_result.assert_not_called()
+
+    @patch("app.services.bugsigdb_analyzer.is_in_bugsigdb", return_value=False)
+    @patch("app.services.bugsigdb_analyzer.get_unified_qa")
+    @patch("app.services.bugsigdb_analyzer.get_pubmed_retriever")
+    @patch("app.services.bugsigdb_analyzer.get_cache_manager")
+    async def test_cached_heuristic_row_is_recomputed(
+        self, mock_cache, mock_retriever, mock_qa, _in_db
+    ):
+        mock_cache.return_value = _cache_with_row(_HEURISTIC_ROW)
+        mock_retriever.return_value = _retriever()
+        qa = _qa(GOOD)
+        mock_qa.return_value = qa
+
+        result = await analyze_paper_simple("12345678")
+
+        assert qa.chat.await_count == 1
+        assert result["extraction_source"] == SOURCE_LLM
+
+    @patch("app.services.bugsigdb_analyzer.is_in_bugsigdb", return_value=False)
+    @patch("app.services.bugsigdb_analyzer.get_unified_qa")
+    @patch("app.services.bugsigdb_analyzer.get_pubmed_retriever")
+    @patch("app.services.bugsigdb_analyzer.get_cache_manager")
+    async def test_cached_heuristic_row_is_fallback_when_recompute_finds_nothing(
+        self, mock_cache, mock_retriever, mock_qa, _in_db
+    ):
+        mock_cache.return_value = _cache_with_row(_HEURISTIC_ROW)
+        mock_retriever.return_value = _retriever(abstract="")
+        mock_retriever.return_value.get_texts_for_analysis_async = AsyncMock(
+            return_value={"title": "", "abstract": "", "full_text": ""}
+        )
+        mock_qa.return_value = _qa(GOOD)
+
+        result = await analyze_paper_simple("12345678")
+
+        assert result == _HEURISTIC_ROW
+
+    @patch("app.services.bugsigdb_analyzer.is_in_bugsigdb", return_value=False)
+    @patch("app.services.bugsigdb_analyzer.get_unified_qa")
+    @patch("app.services.bugsigdb_analyzer.get_pubmed_retriever")
+    @patch("app.services.bugsigdb_analyzer.get_cache_manager")
+    async def test_cached_llm_row_is_still_served(
+        self, mock_cache, mock_retriever, mock_qa, _in_db
+    ):
+        row = dict(_HEURISTIC_ROW, extraction_source=SOURCE_LLM)
+        mock_cache.return_value = _cache_with_row(row)
+        mock_retriever.return_value = _retriever()
+        qa = _qa(GOOD)
+        mock_qa.return_value = qa
+
+        result = await analyze_paper_simple("12345678")
+
+        assert result == row
+        assert qa.chat.await_count == 0
+
+
+@pytest.mark.asyncio
+class TestWrongShapeLLMReplies:
+    """A JSON array/scalar reply is retried like an unparseable one, instead
+    of raising TypeError and returning no result for the paper."""
+
+    @patch("app.services.bugsigdb_analyzer.is_in_bugsigdb", return_value=False)
+    @patch("app.services.bugsigdb_analyzer.get_unified_qa")
+    @patch("app.services.bugsigdb_analyzer.get_pubmed_retriever")
+    @patch("app.services.bugsigdb_analyzer.get_cache_manager")
+    async def test_array_reply_is_retried(
+        self, mock_cache, mock_retriever, mock_qa, _in_db
+    ):
+        mock_cache.return_value = _cache()
+        mock_retriever.return_value = _retriever()
+        qa = _qa('["human", "IBD"]', GOOD)
+        mock_qa.return_value = qa
+
+        result = await analyze_paper_simple("12345678")
+
+        assert result is not None
+        assert result["extraction_source"] == SOURCE_LLM
+        assert qa.chat.await_count == 2
+
+    @patch("app.services.bugsigdb_analyzer.is_in_bugsigdb", return_value=False)
+    @patch("app.services.bugsigdb_analyzer.get_unified_qa")
+    @patch("app.services.bugsigdb_analyzer.get_pubmed_retriever")
+    @patch("app.services.bugsigdb_analyzer.get_cache_manager")
+    async def test_list_valued_field_does_not_lose_the_paper(
+        self, mock_cache, mock_retriever, mock_qa, _in_db
+    ):
+        mock_cache.return_value = _cache()
+        mock_retriever.return_value = _retriever()
+        mock_qa.return_value = _qa(
+            '{"host_species_raw": ["human"], "sample_size_raw": 30}'
+        )
+
+        result = await analyze_paper_simple("12345678")
+
+        assert result is not None
+        assert result["fields"]["host_species"]["value"] == "Homo sapiens"
+        assert result["fields"]["sample_size"]["value"] == "30"

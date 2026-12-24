@@ -24,7 +24,7 @@ This guide explains what you see and **how to review and record feedback**. You 
   5. Sequencing Type
 
 For the **Streamlit feedback app**, you will also choose:
-- A short **curator ID/initials** (e.g. `RO`, `levi`, etc.).
+- A short **curator ID/initials** (e.g. `RO`, `Ouma`, etc.).
 
 ## 3. Understanding the columns
 
@@ -73,7 +73,7 @@ When feedback is enabled, scroll below the table to the **"Curator feedback"** s
 
 In the **feedback form** you will see fields similar to:
 
-- **Curator ID / initials** – enter your identifier (e.g. `RO`, `levi`). This ties feedback to you.
+- **Curator ID / initials** – enter your identifier (e.g. `RO`, `Ouma`). This ties feedback to you.
 - **PMID** – prefilled when you use "Quick select"; you can also type it manually.
 - **Title** – shown for context (read‑only).
 - **Overall paper verdict** – choose one:

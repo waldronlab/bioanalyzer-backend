@@ -71,10 +71,21 @@ def _parse_labelled_text(text: str) -> Dict[str, str]:
     }
 
 
+# The label data_retrieval._body_section_blocks() gives untitled <sec> blocks
+# and <body> paragraphs outside any <sec>. That text is unsectioned body text,
+# so it belongs in FULL_TEXT (20k budget), not OTHER (1k). It used to match no
+# pattern and fall into OTHER, so for letters, short reports and other papers
+# without titled sections everything past the first ~1,000 characters of the
+# body (usually the methods and results) was cut before the model saw it.
+_UNSECTIONED_BODY_LABEL = "FULL TEXT"
+
+
 def _classify_section_title(title: str) -> str:
     if not title:
         return "OTHER"
     title_upper = title.strip().upper()
+    if title_upper == _UNSECTIONED_BODY_LABEL:
+        return "FULL_TEXT"
     for canonical, pattern in _SECTION_PATTERNS:
         if pattern.search(title_upper):
             return canonical

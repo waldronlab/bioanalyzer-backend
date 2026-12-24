@@ -36,6 +36,13 @@ from scripts.cli_rendering import (  # noqa: E402
     render_results,
     render_retrieval,
 )
+from scripts.api_url import api_root, api_versioned_base  # noqa: E402
+
+
+def _progress(message: str) -> None:
+    """Status/progress text: stderr, so stdout carries only rendered results."""
+    print(message, file=sys.stderr)
+
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
@@ -86,9 +93,8 @@ class BioAnalyzerCLI:
         self.container_name = APP_NAME
         self.image_name = APP_NAME
         self.verbose = False
-        self.api_base_url = os.getenv(
-            "BIOANALYZER_API_URL", "http://localhost:8000/api/v1"
-        )
+        # Root URL or /api/v1 base are both accepted (see scripts/api_url.py).
+        self.api_base_url = api_versioned_base(os.getenv("BIOANALYZER_API_URL"))
         # Reused across every HTTP call this instance makes so repeated
         # requests to the same host (health checks, per-PMID analysis
         # fetches, polling) get connection keep-alive instead of a fresh
@@ -206,7 +212,9 @@ class BioAnalyzerCLI:
     def check_backend_health(self) -> bool:
         try:
             return (
-                self._session.get("http://localhost:8000/health", timeout=5).status_code
+                self._session.get(
+                    f"{api_root(self.api_base_url)}/health", timeout=5
+                ).status_code
                 == 200
             )
         except Exception:
@@ -590,7 +598,13 @@ class BioAnalyzerCLI:
         fmt: str = "table",
         output_file: str | None = None,
         refresh: bool = False,
-    ) -> None:
+    ) -> bool:
+        """Analyse PMIDs and render the results.
+
+        Returns False when nothing could be analysed (main() exits 1 then).
+        Progress goes to stderr so `--format csv > out.csv` without -o yields
+        a clean CSV; only the rendered results go to stdout.
+        """
         request_timeout = int(os.getenv("BIOANALYZER_ANALYZE_TIMEOUT", "180"))
 
         # Cumulative output: when re-running against the same curator-desk CSV
@@ -608,29 +622,33 @@ class BioAnalyzerCLI:
                 skipped = [p for p in pmids if p in already_emitted]
                 pmids = [p for p in pmids if p not in already_emitted]
                 if skipped:
-                    print(
+                    _progress(
                         f"⏭️  Skipping {len(skipped)} PMID(s) already in "
                         f"{out_path} (use --refresh to redo)"
                     )
                 append_mode = True
 
         if append_mode and not pmids:
-            print("✅ Nothing new to add — all PMIDs already present.")
-            return
+            _progress("✅ Nothing new to add — all PMIDs already present.")
+            return True
 
         results, total = [], len(pmids)
-        print(f"🔬 Analysing {total} paper(s)...")
+        failed: list[str] = []
+        _progress(f"🔬 Analysing {total} paper(s)...")
         for i, pmid in enumerate(pmids, 1):
-            print(f"[{i}/{total}] PMID: {pmid}")
+            _progress(f"[{i}/{total}] PMID: {pmid}")
             data, err = self._fetch_analysis(pmid, refresh, request_timeout)
             if data is not None:
                 results.append(data)
-                print("✅ Done")
+                _progress("✅ Done")
             else:
-                print(f"❌ {err}")
+                failed.append(pmid)
+                _progress(f"❌ {err}")
         if not results:
-            print("❌ No results obtained.")
-            return
+            _progress("❌ No results obtained.")
+            return False
+        if failed:
+            _progress(f"⚠️  {len(failed)}/{total} PMID(s) failed: " + ", ".join(failed))
         content = render_results(results, fmt, include_header=not append_mode)
         if output_file:
             if append_mode:
@@ -638,9 +656,10 @@ class BioAnalyzerCLI:
                     f.write(content)
             else:
                 Path(output_file).write_text(content, encoding="utf-8")
-            print(f"💾 Results saved to: {output_file}")
+            _progress(f"💾 Results saved to: {output_file}")
         else:
             print(content)
+        return True
 
     # ------------------------------------------------------------------
     # Fast abstract screening (app/services/fast_screen.py)
@@ -674,10 +693,10 @@ class BioAnalyzerCLI:
         the Docker image, or a full local install); otherwise re-run the same
         command inside the bioanalyzer-package image, as `run table` does."""
         if not args.query and not args.pmids_file:
-            print("❌ Give --query or --pmids-file.")
+            _progress("❌ Give --query or --pmids-file.")
             return False
         if args.query and args.pmids_file:
-            print("❌ Give either --query or --pmids-file, not both.")
+            _progress("❌ Give either --query or --pmids-file, not both.")
             return False
         if self._screen_deps_available():
             return self._screen_in_process(args)
@@ -685,8 +704,8 @@ class BioAnalyzerCLI:
 
     def _screen_in_docker(self, args: argparse.Namespace) -> bool:
         if not self.check_docker() or not self.check_image():
-            print("❌ screen needs the app dependencies or the Docker image.")
-            print("   Run: BioAnalyzer build")
+            _progress("❌ screen needs the app dependencies or the Docker image.")
+            _progress("   Run: BioAnalyzer build")
             return False
         mounts: dict[str, str] = {}
 
@@ -739,7 +758,7 @@ class BioAnalyzerCLI:
             self.image_name,
             *inner,
         ]
-        print("🐳 Running screen in the bioanalyzer-package image...", flush=True)
+        _progress("🐳 Running screen in the bioanalyzer-package image...")
         return subprocess.run(cmd, cwd=project_root).returncode == 0
 
     def _screen_in_process(self, args: argparse.Namespace) -> bool:
@@ -770,21 +789,21 @@ class BioAnalyzerCLI:
                     seed=args.seed,
                     max_n=args.max,
                 )
-                print(f"🔍 PubMed: {hits} hit(s); screening {len(pmids)}")
+                _progress(f"🔍 PubMed: {hits} hit(s); screening {len(pmids)}")
             else:
                 loaded = self.load_pmids_from_file(args.pmids_file)
                 pmids = fs.select_pmids(
                     loaded, sample=args.sample, seed=args.seed, max_n=args.max
                 )
-                print(
+                _progress(
                     f"📁 {len(loaded)} PMID(s) in {args.pmids_file}; "
                     f"screening {len(pmids)}"
                 )
         except Exception as e:
-            print(f"❌ Could not get PMIDs: {mask_exception_message(e)}")
+            _progress(f"❌ Could not get PMIDs: {mask_exception_message(e)}")
             return False
         if not pmids:
-            print("❌ No PMIDs to screen.")
+            _progress("❌ No PMIDs to screen.")
             return False
 
         total = len(pmids)
@@ -794,10 +813,9 @@ class BioAnalyzerCLI:
             done[0] += 1
             mark = "✅" if result.get("status") == fs.STATUS_OK else "❌"
             if result.get("status") != fs.STATUS_OK or done[0] % 25 == 0:
-                print(
+                _progress(
                     f"[{done[0]}/{total}] {mark} PMID {result['pmid']}"
-                    + (f": {result['error']}" if result.get("error") else ""),
-                    flush=True,
+                    + (f": {result['error']}" if result.get("error") else "")
                 )
 
         with fs.ResultWriter(args.output, args.jsonl) as writer:
@@ -822,10 +840,10 @@ class BioAnalyzerCLI:
         if not args.output:
             print(fs.render_csv(results), end="")
         else:
-            print(f"💾 CSV: {args.output}")
+            _progress(f"💾 CSV: {args.output}")
         if args.jsonl:
-            print(f"💾 JSONL: {args.jsonl}")
-        print("📊 " + json.dumps(fs.summarize(results)))
+            _progress(f"💾 JSONL: {args.jsonl}")
+        _progress("📊 " + json.dumps(fs.summarize(results)))
         return True
 
     # ------------------------------------------------------------------
@@ -1424,10 +1442,10 @@ def _resolve_pmids(
         try:
             loaded = cli.load_pmids_from_file(args.file)
         except Exception as e:
-            print(f"❌ {e}")
+            print(f"❌ {e}", file=sys.stderr)
             return None
         if announce_load:
-            print(f"📁 Loaded {len(loaded)} PMID(s) from {args.file}")
+            _progress(f"📁 Loaded {len(loaded)} PMID(s) from {args.file}")
         pmids = _dedup(pmids + loaded)
     return pmids
 
@@ -1485,15 +1503,20 @@ def main() -> None:
     elif cmd == "curate":
         cli.curate_topic(args.topic, args.max_results, args.format, args.output)
     elif cmd == "analyze":
+        # Non-zero exit on failure so scripts/cron/CI can detect it; this
+        # used to exit 0 even when every PMID failed or the --file was
+        # unreadable. A partial failure still exits 0 (and is reported).
         pmids = _resolve_pmids(cli, args, announce_load=True)
         if pmids is None:
-            return
+            sys.exit(1)
         if not pmids:
             print(
-                "❌ No PMIDs provided. Use: BioAnalyzer analyze <pmid> or --file <file>"
+                "❌ No PMIDs provided. Use: BioAnalyzer analyze <pmid> or --file <file>",
+                file=sys.stderr,
             )
-            return
-        cli.analyze_papers(pmids, args.format, args.output, args.refresh)
+            sys.exit(1)
+        if not cli.analyze_papers(pmids, args.format, args.output, args.refresh):
+            sys.exit(1)
     elif cmd == "screen":
         if not cli.screen_papers(args):
             sys.exit(1)
@@ -1511,10 +1534,10 @@ def main() -> None:
     elif cmd == "retrieve":
         pmids = _resolve_pmids(cli, args)
         if pmids is None:
-            return
+            sys.exit(1)
         if not pmids:
-            print("❌ No PMIDs provided.")
-            return
+            print("❌ No PMIDs provided.", file=sys.stderr)
+            sys.exit(1)
         cli.retrieve_papers(pmids, args.format, args.output, args.save)
     elif cmd == "settings":
         cli.handle_settings_command(args)
@@ -1526,5 +1549,11 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         print("\n👋 Goodbye!")
     except Exception as e:
-        logger.error(f"Unexpected error: {e}")
+        # Imported here, not at module level: importing anything under `app`
+        # runs app/__init__.py -> utils.config (settings load, log handlers,
+        # ./logs/ creation), which host-side lifecycle commands
+        # (start/stop/status) must not need.
+        from app.utils.credential_masking import mask_exception_message
+
+        logger.error("Unexpected error: %s", mask_exception_message(e))
         sys.exit(1)

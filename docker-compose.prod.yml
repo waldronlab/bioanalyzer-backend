@@ -11,9 +11,15 @@ services:
     environment:
       - UVICORN_RELOAD=false
       - LOG_LEVEL=INFO
+      # Production requires API keys: without BIOANALYZER_API_KEYS in .env the
+      # API refuses to start (BIOANALYZER_REQUIRE_API_KEYS=false overrides).
       - ENVIRONMENT=production
     ports:
-      - "8000:8000"
+      # Loopback only by default: put a reverse proxy (HTTPS) in front, on
+      # this host, and set TRUSTED_PROXIES. For direct remote access, set
+      # BIOANALYZER_BIND_ADDRESS=0.0.0.0 in .env. See docs/SETUP_GUIDE.md
+      # ("Production deployment").
+      - "${BIOANALYZER_BIND_ADDRESS:-127.0.0.1}:${BIOANALYZER_PORT:-8000}:8000"
     volumes:
       - ./cache:/app/cache
       - ./logs:/app/logs
@@ -45,12 +51,12 @@ services:
   # and SQLite-backed respectively — see app/api/middleware/rate_limit.py
   # and app/services/cache_manager.py). Provisioned for future production
   # use only; the app service does not depend on it to start.
+  # No host port: it had no password and was published on every interface.
+  # Containers on bioanalyzer-net still reach it as redis:6379.
   redis:
     image: redis:7-alpine
     container_name: bioanalyzer-redis-prod
     command: ["redis-server", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru"]
-    ports:
-      - "6379:6379"
     volumes:
       - redis-data:/data
     healthcheck:

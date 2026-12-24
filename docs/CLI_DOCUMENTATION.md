@@ -287,6 +287,14 @@ BioAnalyzer analyze --file pmids.txt --format csv -o predictions.csv
 BioAnalyzer analyze --file pmids.txt --format csv -o predictions.csv --refresh
 ```
 
+**Output streams and exit status.** Progress lines ("🔬 Analysing…",
+"[1/3] PMID…", "✅ Done") go to stderr; only the rendered results go to
+stdout, so `BioAnalyzer analyze … --format csv > predictions.csv` gives a
+clean CSV. The command exits non-zero when no PMID could be analysed, when
+no PMIDs were given, or when `--file` cannot be read. If only some PMIDs
+fail, it exits 0, writes the ones that succeeded, and lists the failed PMIDs
+on stderr.
+
 ### `BioAnalyzer analyze-url`
 
 Runs the separate URL-based study-analysis pipeline
@@ -334,7 +342,8 @@ request) and one LLM call per abstract, with no ontology lookups and no API
 server. Per paper it reports a likely-signature flag (differential abundance
 reported, and not a review by PubMed publication type), host species, body
 regions and condition categories (the coarse keys in
-`app/normalization/coarse_levels.py`), and the raw tags behind them. Runs in
+`app/normalization/coarse_levels.py`), where the samples came from, and the
+raw tags behind them. Runs in
 the `bioanalyzer-package` image when the app's dependencies aren't installed
 locally.
 
@@ -351,8 +360,20 @@ BioAnalyzer screen (--query/-q TEXT | --pmids-file/-f FILE)
   without `--sample` it keeps the most recent records (highest PMIDs).
 - CSV columns: PMID, Title, Year, Journal, Publication types, Is review,
   Likely signature, Signature confidence, Host species, Body regions,
-  Condition categories, Body site tags, Condition tags, Host species tags
-  (multiple values joined with `; `).
+  Condition categories, Body site tags, Condition tags, Host species tags,
+  Sample sources, Condition tags (taxa differ) (multiple values joined with
+  `; `).
+  - `Condition tags` lists every factor the groups were compared by, whether
+    or not the paper is flagged, so unflagged papers can be found by topic
+    too. `Condition tags (taxa differ)` keeps only the factors the record
+    says taxa differed by. It is advisory: for a few flagged papers (0-5% in
+    the benchmark runs) the model marks no factor, and the column is empty.
+  - `Sample sources` says where the profiled samples came from (human,
+    animal, plant, environment, food, in_vitro). It does not change the flag.
+  - For an unflagged paper, `Signature confidence` is 0.4 when groups'
+    microbiota were compared but no taxa are reported (a signature may be in
+    the full text), 0.2 when nothing was compared or no difference was found,
+    and 0.0 when no microbial community was profiled.
 - `--reasoning-effort` defaults to `disable` (model "thinking" off): on the
   200 benchmark papers and 374 screened papers it gave the same results as
   thinking on, at about a fifth of the time and tokens. `default` leaves it to
@@ -362,7 +383,8 @@ BioAnalyzer screen (--query/-q TEXT | --pmids-file/-f FILE)
   classified like the same curated BugSigDB term; other terms keep the
   model's region/category, and the tables' keyword rules fill any the model
   left out.
-- The JSONL has one full record per paper: the raw LLM payload, latency,
+- The JSONL has one full record per paper, including `sample_sources` and,
+  per condition, `taxa_differ` (true, false or null), plus the raw LLM payload, latency,
   token usage, and `status`/`error` for papers that failed (a failure never
   stops the run).
 
@@ -500,7 +522,7 @@ BioAnalyzer            # same as `help` with no arguments
 |---|---|
 | `NCBI_API_KEY`, `EMAIL` | Required for PubMed/PMC access (search, curate, retrieve, analyze) |
 | `GEMINI_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `OLLAMA_BASE_URL` | One LLM credential; provider auto-detects, override with `LLM_PROVIDER` |
-| `BIOANALYZER_API_URL` | API base the CLI talks to for `analyze`/`analyze-url`/`qa` (default `http://localhost:8000/api/v1`) — point this at a remote/staging API instead of localhost |
+| `BIOANALYZER_API_URL` | API the CLI talks to for `analyze`/`analyze-url`/`qa` and its health checks (default `http://localhost:8000/api/v1`). Either the root URL (`http://host:8000`) or the `/api/v1` base is accepted; a root URL gets `/api/v1` appended. Point this at a remote/staging API instead of localhost |
 | `BIOANALYZER_API_KEY` | Sent as the `X-API-Key` header. Needed only when the server sets `BIOANALYZER_API_KEYS` |
 | `BIOANALYZER_ANALYZE_TIMEOUT` | Per-PMID HTTP timeout (seconds) for `analyze`, default `180` |
 | `BIOANALYZER_PATH` | Where the `BioAnalyzer` global wrapper looks for this repo, if not run from inside it |

@@ -49,7 +49,10 @@ from app.utils.credential_masking import mask_exception_message
 
 logger = logging.getLogger(__name__)
 
-SEMANTIC_SQL_BASE_URL = "https://s3.amazonaws.com/bbop-sqlite"
+# semantic-sql's CDN endpoint. The raw `s3.amazonaws.com/bbop-sqlite` bucket
+# this used to point at was retired on 2026-08-28 and now returns 403; the
+# CDN serves the same `<slug>.db.gz` paths (INCATools/semantic-sql#112, #115).
+SEMANTIC_SQL_BASE_URL = "https://semanticsql.berkeleybop.io"
 
 
 _SEED_SOURCES: Dict[str, Dict[str, Tuple[str, str]]] = {

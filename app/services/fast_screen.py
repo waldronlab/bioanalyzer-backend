@@ -15,9 +15,12 @@ alone, at the coarse level researchers search on:
 3. One LLM call per abstract (bounded concurrency), through the same LiteLLM
    provider abstraction as the main pipelines, returning strict JSON: a
    differential-abundance signature flag with a confidence, host species,
-   body sites with their body region and conditions with their condition
-   category. Regions and categories are the fixed keys of
-   ``app.normalization.coarse_levels``; anything else becomes null.
+   body sites with their body region, conditions with their condition
+   category and whether taxa differed by each, and where the samples came
+   from (:data:`SAMPLE_SOURCES`). Regions and categories are the fixed keys
+   of ``app.normalization.coarse_levels``; anything else becomes null.
+   Conditions and a graded confidence are asked for on unflagged papers too,
+   so they stay searchable by topic and a "maybe" band can be read off.
 
 There are no ontology lookups and no second LLM call: ontology mapping can be
 run later, offline, on the tags this produces.
@@ -111,8 +114,29 @@ CSV_COLUMNS: Tuple[str, ...] = (
     "Body site tags",
     "Condition tags",
     "Host species tags",
+    "Sample sources",
+    "Condition tags (taxa differ)",
 )
 MULTI_VALUE_SEPARATOR = "; "
+
+# Where the profiled samples come from. Lets the table separate host
+# microbiome studies from soil, water, food or lab-culture ones without
+# changing the signature flag (whether BugSigDB wants the latter is open).
+SAMPLE_SOURCES: Dict[str, str] = {
+    "human": "samples from people",
+    "animal": "samples from any non-human animal, including laboratory animals",
+    "plant": "samples from plants, their roots, leaves, seeds or rhizosphere",
+    "environment": (
+        "soil, water, sediment, air, built surfaces, wastewater, sludge "
+        "or bioreactors"
+    ),
+    "food": "food, feed, beverages or fermented products",
+    "in_vitro": (
+        "cultures, fermentations or gut simulators run in the laboratory, "
+        "including ones inoculated with host samples"
+    ),
+}
+SOURCE_KEYS: Tuple[str, ...] = tuple(SAMPLE_SOURCES)
 
 
 class EUtilsError(Exception):
@@ -409,22 +433,35 @@ fences and no other text:
 
 {{
   "signature": {{"present": <true or false>, "confidence": <number 0.0-1.0>}},
+  "sample_sources": ["<SOURCE key>"],
   "host_species": [{{"term": "<sampled host, as written>", "species": "<scientific name or null>"}}],
   "body_sites": [{{"term": "<sampled site or sample type, as written>", "region": "<REGION key or null>"}}],
-  "conditions": [{{"term": "<factor the compared groups differ by>", "category": "<CATEGORY key or null>"}}]
+  "conditions": [{{"term": "<factor the compared groups differ by>", "category": "<CATEGORY key or null>", "taxa_differ": <true, false or null>}}]
 }}
 
 Rules:
 - signature.present: true ONLY when the record states that specific microbial
-  taxa (bacteria, archaea, fungi, viruses) or microbial features are more or
-  less abundant in one group of samples than in another (with statistics, or
-  stated plainly as enriched, depleted, increased or decreased). Do not infer
-  it from the study design alone: a study that reports only diversity, only
-  describes one group, or does not sequence a microbial community is false.
-- signature.confidence: 1.0 = named taxa with statistics; 0.8 = clearly stated
-  with statistical language; 0.6 = strongly implied (e.g. "the microbiota
-  differed significantly between groups"); 0.4 = ambiguous; 0.2 = unlikely;
-  0.0 = clearly not.
+  taxa (bacteria, archaea, fungi, viruses) are more or less abundant in one
+  group of samples than in another (with statistics, or stated plainly as
+  enriched, depleted, increased or decreased). The taxa must come from
+  profiling the microbial community of the samples (sequencing, qPCR of
+  several taxa, or culture of the samples). Do not infer it from the study
+  design alone: a study that reports only diversity, only describes one
+  group, or does not profile a microbial community is false. So is a study
+  of one organism or strain (its genes, proteins, growth, metabolism,
+  virulence, or the host's response to it) and a study of resistance or
+  other genes that names no taxa.
+- signature.confidence: how likely the paper reports such taxa, on one scale
+  whether present is true or false. 1.0 = named taxa with statistics; 0.8 =
+  clearly stated with statistical language; 0.6 = strongly implied (e.g.
+  "the microbiota differed significantly between groups"); 0.4 = possible:
+  the microbiota of groups were compared but the record reports only
+  diversity, overall composition or no results; 0.2 = unlikely: microbiota
+  were profiled but no groups were compared, or no difference was found;
+  0.0 = no microbial community was profiled. When present is false,
+  confidence is 0.4, 0.2 or 0.0.
+- sample_sources: where the profiled samples come from, one or more SOURCE
+  keys. [] if no samples were profiled.
 - host_species: each host whose microbiome was sampled, in the record's words,
   with its scientific species name when the record makes the species clear
   (adults, children, infants and patients are all "Homo sapiens"), else
@@ -436,13 +473,21 @@ Rules:
   disease that defines the study population comes first, then the other
   factors that split the groups (treatment, exposure, measurement, response,
   time point). Do not list covariates, matching or adjustment variables,
-  comorbidities, or outcomes that were only measured. Use the record's own words in natural
+  comorbidities, or outcomes that were only measured. List the compared
+  factors whether or not signature.present is true: a study that reports no
+  taxa, or finds no difference, still lists the factors it compared. Use the
+  record's own words in natural
   word order, never a MeSH heading's inverted form ("chronic pancreatitis",
   not "Pancreatitis, Chronic"). For a disease give the most specific name the
   record uses: keep its type, subtype, cause or course (e.g. "alcoholic
   cirrhosis", not "cirrhosis"); drop severity, stage and activity qualifiers.
   Never give "healthy", "control" or "patients" as a condition. [] if the
   record compares no groups.
+- taxa_differ (per condition): true when the record says specific taxa
+  differ in abundance between the groups this factor defines; false when it
+  says they do not (e.g. "did not differ", "had no effect") or reports only a
+  diversity or overall-composition difference for it; null when the record
+  does not say.
 - region and category: exactly one key from the lists below, or null when none
   fits. Every body site gets a region and every condition a category.
 - Use MESH TERMS and KEYWORDS only to confirm or complete what the title and
@@ -453,6 +498,9 @@ REGIONS (key: what it covers):
 
 CATEGORIES (key: what it covers):
 {categories}
+
+SOURCES (key: what it covers):
+{sources}
 
 --- RECORD BEGIN ---
 {record}
@@ -484,6 +532,7 @@ def build_prompt(record: Dict[str, Any]) -> str:
     return FAST_SCREEN_PROMPT_TEMPLATE.format(
         regions=_vocabulary_block(BODY_REGIONS),
         categories=_vocabulary_block(CONDITION_CATEGORIES),
+        sources=_vocabulary_block(SAMPLE_SOURCES),
         record=build_record_text(record),
     )
 
@@ -493,6 +542,7 @@ def build_prompt(record: Dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 _TRUE_STRINGS = {"true", "yes", "y", "1", "present"}
+_FALSE_STRINGS = {"false", "no", "n", "0", "absent"}
 _NULL_STRINGS = {"", "null", "none", "n/a", "na", "unknown"}
 
 
@@ -533,6 +583,20 @@ def _as_bool(value: Any) -> bool:
     return str(value or "").strip().lower() in _TRUE_STRINGS
 
 
+def _as_tristate(value: Any) -> Optional[bool]:
+    """True / False when the model said so, None for null or anything else."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return True if value == 1 else False if value == 0 else None
+    text = str(value).strip().lower() if value is not None else ""
+    if text in _TRUE_STRINGS:
+        return True
+    if text in _FALSE_STRINGS:
+        return False
+    return None
+
+
 def _as_confidence(value: Any) -> Optional[float]:
     try:
         f = float(value)
@@ -565,7 +629,8 @@ def _labelled_terms(
     invalid: List[str],
     fallback: Optional[Callable[[str], Optional[str]]] = None,
     table: Optional[Callable[[str], Optional[str]]] = None,
-) -> List[Dict[str, Optional[str]]]:
+    flag_key: Optional[str] = None,
+) -> List[Dict[str, Any]]:
     """[{term, <label_key>}] with the label coerced to an allowed key or None.
 
     A near-miss spelling of one key (e.g. "ugenital", seen live) is corrected
@@ -575,16 +640,20 @@ def _labelled_terms(
     Precedence: a term that is in the reviewed region/category table takes
     the table's value (``table(term)``), so predictions are classified the
     same way as BugSigDB's curated terms; otherwise the model's label; and
-    when the model gives none, ``fallback(term)`` (table + keyword rules)."""
-    out: List[Dict[str, Optional[str]]] = []
-    seen = set()
+    when the model gives none, ``fallback(term)`` (table + keyword rules).
+
+    With ``flag_key``, each item also carries that key as True / False / None
+    (``_as_tristate``); a repeated term keeps True if any copy says True."""
+    out: List[Dict[str, Any]] = []
+    seen: Dict[Tuple[str, Optional[str]], Dict[str, Any]] = {}
     allowed_set = set(allowed)
     for item in _as_list(items):
         if isinstance(item, dict):
             term = _clean_term(item.get("term"))
             raw_label = item.get(label_key)
+            flag = _as_tristate(item.get(flag_key)) if flag_key else None
         else:
-            term, raw_label = _clean_term(item), None
+            term, raw_label, flag = _clean_term(item), None, None
         if not term:
             continue
         label: Optional[str] = None
@@ -605,9 +674,63 @@ def _labelled_terms(
             label = fallback(term)
         key = (term.lower(), label)
         if key in seen:
+            if flag_key:
+                kept = seen[key]
+                if flag is True or (kept[flag_key] is None and flag is False):
+                    kept[flag_key] = flag
             continue
-        seen.add(key)
-        out.append({"term": term, label_key: label})
+        entry: Dict[str, Any] = {"term": term, label_key: label}
+        if flag_key:
+            entry[flag_key] = flag
+        seen[key] = entry
+        out.append(entry)
+    return out
+
+
+# Spellings the model may give for a SOURCE key. No fuzzy matching: with six
+# short keys it maps opposites ("in vivo" -> in_vitro) and noise ("planet").
+_SOURCE_SYNONYMS: Dict[str, str] = {
+    "people": "human",
+    "patient": "human",
+    "patients": "human",
+    "mouse": "animal",
+    "mice": "animal",
+    "rat": "animal",
+    "rats": "animal",
+    "environmental": "environment",
+    "soil": "environment",
+    "water": "environment",
+    "sediment": "environment",
+    "wastewater": "environment",
+    "vitro": "in_vitro",
+    "invitro": "in_vitro",
+    "culture": "in_vitro",
+}
+
+
+def _sample_sources(items: Any, invalid: List[str]) -> List[str]:
+    """SOURCE keys in the model's order. A key's plural ("humans") or a known
+    synonym ("mice", "in vitro", "soil") is mapped to it; anything else
+    ("in vivo") is dropped. Mapped and dropped values are listed in
+    ``invalid`` as "source:<value>->key" / "source:<value>"."""
+    out: List[str] = []
+    for item in _as_list(items):
+        raw = _clean_term(item)
+        if not raw:
+            continue
+        norm = re.sub(r"[\s-]+", "_", raw.lower())
+        key = norm if norm in SOURCE_KEYS else None
+        if key is None:
+            single = norm[:-1] if norm.endswith("s") else norm
+            key = (
+                single
+                if single in SOURCE_KEYS
+                else _SOURCE_SYNONYMS.get(norm)
+                or _SOURCE_SYNONYMS.get(norm.replace("_", ""))
+            )
+            invalid.append(f"source:{raw}" + (f"->{key}" if key else ""))
+        if key and key not in out:
+            out.append(key)
     return out
 
 
@@ -639,7 +762,9 @@ def coerce_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
             invalid,
             condition_category,
             table_category,
+            flag_key="taxa_differ",
         ),
+        "sample_sources": _sample_sources(payload.get("sample_sources"), invalid),
         "invalid_labels": invalid,
     }
 
@@ -820,6 +945,7 @@ def _base_record(pmid: str, record: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "conditions": [],
         "body_regions": [],
         "condition_categories": [],
+        "sample_sources": [],
         "invalid_labels": [],
         "llm_payload": None,
         "llm_attempts": 0,
@@ -919,8 +1045,18 @@ def csv_row(result: Dict[str, Any]) -> Dict[str, str]:
         "Body regions": _join(result.get("body_regions") or []),
         "Condition categories": _join(result.get("condition_categories") or []),
         "Body site tags": _join(s["term"] for s in result.get("body_sites") or []),
-        "Condition tags": _join(c["term"] for c in result.get("conditions") or []),
+        "Condition tags": _join(
+            _unique(c["term"] for c in result.get("conditions") or [])
+        ),
         "Host species tags": _join(result.get("host_species_tags") or []),
+        "Sample sources": _join(result.get("sample_sources") or []),
+        "Condition tags (taxa differ)": _join(
+            _unique(
+                c["term"]
+                for c in result.get("conditions") or []
+                if c.get("taxa_differ") is True
+            )
+        ),
     }
 
 

@@ -23,18 +23,24 @@ _SWEEP_INTERVAL_SECONDS = 60
 
 
 # Peers allowed to tell us the real client IP via X-Forwarded-For / X-Real-IP.
-# Loopback + private ranges cover a reverse proxy on the same host or Docker
-# network. A client connecting directly from the internet can't use these
-# headers to pose as someone else and reset its own rate limit.
-DEFAULT_TRUSTED_PROXIES = (
-    "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
-)
+# None by default: forwarding headers are ignored unless TRUSTED_PROXIES names
+# the proxy. The old default trusted every loopback/private address, and with
+# Docker's published ports every client can arrive from the bridge gateway
+# (172.x.0.1) or from a LAN address, so any client could send a fresh
+# X-Forwarded-For on each request and never hit the rate limit (verified
+# against the default docker-compose stack). Behind a reverse proxy, set
+# TRUSTED_PROXIES to that proxy's address or subnet.
+DEFAULT_TRUSTED_PROXIES = ""
 
 _Network = Union[ipaddress.IPv4Network, ipaddress.IPv6Network]
 
 
 def parse_trusted_proxies(spec: Optional[str]) -> Union[str, List[_Network]]:
-    """Parse a comma-separated CIDR/IP list. ``"*"`` trusts every peer (old behavior)."""
+    """Parse a comma-separated CIDR/IP list.
+
+    ``None`` or empty trusts no peer (forwarding headers ignored); ``"*"``
+    trusts every peer, which lets any client choose its own rate-limit key.
+    """
     if spec is None:
         spec = DEFAULT_TRUSTED_PROXIES
     if spec.strip() == "*":
@@ -93,7 +99,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             requests_per_minute: Maximum requests per minute per IP
             enabled: Enable/disable rate limiting
             trusted_proxies: Comma-separated CIDRs whose forwarding headers
-                are believed (default ``DEFAULT_TRUSTED_PROXIES``; ``"*"`` = all)
+                are believed (default: none; ``"*"`` = all)
         """
         super().__init__(app)
         self.requests_per_minute = requests_per_minute
