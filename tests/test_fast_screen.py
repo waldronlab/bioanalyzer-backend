@@ -803,6 +803,7 @@ def test_csv_column_order_and_content():
         "Host species tags",
         "Sample sources",
         "Condition tags (taxa differ)",
+        "Signature in abstract",
     ]
     row = dict(zip(rows[0], rows[1]))
     assert row["PMID"] == "111"
@@ -817,12 +818,108 @@ def test_csv_column_order_and_content():
     assert row["Condition tags (taxa differ)"] == "caesarean section"
     assert row["Host species tags"] == "infants; mothers"
     assert row["Sample sources"] == "human"
+    # A review is never a signature in abstract, even when flagged.
+    assert row["Signature in abstract"] == "no"
 
 
 def test_csv_row_for_failed_paper_leaves_llm_columns_blank():
     row = fs.csv_row({**fs._base_record("9", None), "status": fs.STATUS_ERROR})
     assert row["PMID"] == "9"
     assert row["Likely signature"] == "" and row["Signature confidence"] == ""
+    assert row["Signature in abstract"] == ""
+
+
+# ---------------------------------------------------------------------------
+# Likely signature: flagged or possible (confidence >= 0.4), not a review
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "present, confidence, is_review, expected",
+    [
+        (True, 0.9, True, False),  # a review is never a likely signature
+        (False, 0.4, True, False),
+        (False, 0.4, False, True),  # possible: compared, no taxa reported
+        (False, 0.2, False, False),
+        (False, 0.0, False, False),
+        (True, None, False, True),  # no confidence: the flag alone decides
+        (False, None, False, False),
+        (None, None, False, False),
+        (None, 0.6, False, True),
+        (False, 0.399, False, False),  # just under the boundary
+        (False, "0.4", False, True),  # coerced like the payload's confidence
+        (False, 0.1 + 0.3, False, True),  # 0.4000000000000001 float noise
+        (False, 0.39999999, False, True),  # rounds to 0.4 like _as_confidence
+    ],
+)
+def test_is_likely_signature_rule(present, confidence, is_review, expected):
+    assert fs.is_likely_signature(present, confidence, is_review) is expected
+
+
+def test_maybe_signature_threshold_is_04():
+    assert fs.MAYBE_SIGNATURE_CONFIDENCE == 0.4
+    assert fs.is_likely_signature(False, fs.MAYBE_SIGNATURE_CONFIDENCE, False)
+
+
+def _payload(present, confidence):
+    signature = {"present": present}
+    if confidence is not None:
+        signature["confidence"] = confidence
+    return {**GOOD_PAYLOAD, "signature": signature}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "present, confidence, pub_types, likely, in_abstract",
+    [
+        (True, 0.9, ("Journal Article", "Review"), False, "no"),
+        (False, 0.4, ("Journal Article",), True, "no"),
+        (False, 0.4, ("Journal Article", "Review"), False, "no"),
+        (False, 0.2, ("Journal Article",), False, "no"),
+        (True, None, ("Journal Article",), True, "yes"),
+        (False, None, ("Journal Article",), False, "no"),
+        (True, 0.8, ("Journal Article",), True, "yes"),
+    ],
+)
+async def test_screen_record_likely_signature_and_signature_in_abstract(
+    present, confidence, pub_types, likely, in_abstract
+):
+    llm = FakeLLM([_answer(_payload(present, confidence))])
+    r = await fs.screen_record(
+        "111", _record(pub_types=pub_types), llm, sleep=_no_sleep
+    )
+    assert r["status"] == fs.STATUS_OK
+    assert r["signature_present"] is present
+    assert r["likely_signature"] is likely
+    row = fs.csv_row(r)
+    assert row["Likely signature"] == ("yes" if likely else "no")
+    assert row["Signature in abstract"] == in_abstract
+
+
+def test_csv_signature_in_abstract_is_the_last_column():
+    possible = {
+        **fs._base_record("1", _record("1")),
+        "signature_present": False,
+        "signature_confidence": 0.4,
+        "likely_signature": True,
+    }
+    flagged = {
+        **possible,
+        "pmid": "2",
+        "signature_present": True,
+        "signature_confidence": 0.8,
+    }
+    failed = {**fs._base_record("3", None), "status": fs.STATUS_ERROR}
+    rows = list(csv.reader(io.StringIO(fs.render_csv([possible, flagged, failed]))))
+    assert rows[0][-1] == "Signature in abstract"
+    assert rows[0][:-1] == list(fs.CSV_COLUMNS[:-1])
+    by_pmid = {r[0]: dict(zip(rows[0], r)) for r in rows[1:]}
+    assert by_pmid["1"]["Likely signature"] == "yes"
+    assert by_pmid["1"]["Signature in abstract"] == "no"
+    assert by_pmid["2"]["Likely signature"] == "yes"
+    assert by_pmid["2"]["Signature in abstract"] == "yes"
+    assert by_pmid["3"]["Likely signature"] == ""
+    assert by_pmid["3"]["Signature in abstract"] == ""
 
 
 # ---------------------------------------------------------------------------
@@ -953,6 +1050,24 @@ def test_summarize_reports_medians():
     assert s["papers"] == 3 and s["ok"] == 2 and s["errors"] == 1
     assert s["median_latency_s"] == 3.0 and s["median_prompt_tokens"] == 200
     assert s["likely_signature"] == 2
+
+
+def test_summarize_counts_likely_and_strict_signatures():
+    base = fs._base_record("1", _record())
+    flagged = {**base, "signature_present": True, "likely_signature": True}
+    possible = {
+        **base,
+        "pmid": "2",
+        "signature_present": False,
+        "signature_confidence": 0.4,
+        "likely_signature": True,
+    }
+    unlikely = {**base, "pmid": "3", "signature_present": False}
+    unlikely["likely_signature"] = False
+    err = {**fs._base_record("4", None), "status": fs.STATUS_ERROR}
+    s = fs.summarize([flagged, possible, unlikely, err])
+    assert s["likely_signature"] == 2
+    assert s["signature_in_abstract"] == 1
 
 
 def test_usage_dict_reads_litellm_usage():

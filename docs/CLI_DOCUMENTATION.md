@@ -340,8 +340,8 @@ Screens PubMed records from their abstracts alone, for large result sets
 (`app/services/fast_screen.py`): batched PubMed fetches (200 records per
 request) and one LLM call per abstract, with no ontology lookups and no API
 server. Per paper it reports a likely-signature flag (differential abundance
-reported, and not a review by PubMed publication type), host species, body
-regions and condition categories (the coarse keys in
+reported or possible, and not a review by PubMed publication type), host
+species, body regions and condition categories (the coarse keys in
 `app/normalization/coarse_levels.py`), where the samples came from, and the
 raw tags behind them. Runs in
 the `bioanalyzer-package` image when the app's dependencies aren't installed
@@ -361,8 +361,15 @@ BioAnalyzer screen (--query/-q TEXT | --pmids-file/-f FILE)
 - CSV columns: PMID, Title, Year, Journal, Publication types, Is review,
   Likely signature, Signature confidence, Host species, Body regions,
   Condition categories, Body site tags, Condition tags, Host species tags,
-  Sample sources, Condition tags (taxa differ) (multiple values joined with
-  `; `).
+  Sample sources, Condition tags (taxa differ), Signature in abstract
+  (multiple values joined with `; `).
+  - `Likely signature` is yes when the paper is not a review and the model
+    either flagged a differential-abundance signature or rated one possible
+    (`Signature confidence` ≥ 0.4). `Signature in abstract` is the stricter
+    flag: yes only when the model flagged a signature (the abstract itself
+    reports taxa that differ) and the paper is not a review. Filter on it to
+    see only those papers. The JSONL keeps the model's own flag as
+    `signature_present`.
   - `Condition tags` lists every factor the groups were compared by, whether
     or not the paper is flagged, so unflagged papers can be found by topic
     too. `Condition tags (taxa differ)` keeps only the factors the record
@@ -370,23 +377,36 @@ BioAnalyzer screen (--query/-q TEXT | --pmids-file/-f FILE)
     the benchmark runs) the model marks no factor, and the column is empty.
   - `Sample sources` says where the profiled samples came from (human,
     animal, plant, environment, food, in_vitro). It does not change the flag.
+    It is empty for most reviews and for papers that profiled no microbes.
+    The model occasionally labels an animal study "human" (about 1-3% of
+    flagged papers in the benchmark runs).
   - For an unflagged paper, `Signature confidence` is 0.4 when groups'
     microbiota were compared but no taxa are reported (a signature may be in
     the full text), 0.2 when nothing was compared or no difference was found,
     and 0.0 when no microbial community was profiled.
+  - `Likely signature` includes the possible (0.4) papers because that gives
+    the highest recall, with about as many false positives as the earlier
+    prompt's flag. In same-day benchmark runs on 345 hand-screened papers, the
+    strict flag (now `Signature in abstract`) found 93-94% of the papers with
+    signatures (96% with the earlier prompt) and `Likely signature` 98-99%,
+    while passing 12-13 of 100 papers without signatures (the earlier prompt's
+    flag passed 12). On 200 papers curated in BugSigDB, the strict flag found
+    187 and `Likely signature` 197. Reviews can have a confidence of 0.4 or
+    more, so they are excluded from both
+    (`benchmark_results/20261224-fast-screen-prompt-v2-f869d89/` in PR #159).
 - `--reasoning-effort` defaults to `disable` (model "thinking" off): on the
   200 benchmark papers and 374 screened papers it gave the same results as
-  thinking on, at about a fifth of the time and tokens. `default` leaves it to
-  the provider.
+  thinking on, at about a fifth of the time and tokens (measured with the
+  earlier prompt). `default` leaves it to the provider.
 - A body site or condition that is a term in the reviewed tables
   (`app/normalization/data/`) gets the table's region/category, so it is
   classified like the same curated BugSigDB term; other terms keep the
   model's region/category, and the tables' keyword rules fill any the model
   left out.
 - The JSONL has one full record per paper, including `sample_sources` and,
-  per condition, `taxa_differ` (true, false or null), plus the raw LLM payload, latency,
-  token usage, and `status`/`error` for papers that failed (a failure never
-  stops the run).
+  per condition, `taxa_differ` (true, false or null), plus the raw LLM
+  payload, latency, token usage, and `status`/`error` for papers that failed
+  (a failure never stops the run).
 
 ```bash
 BioAnalyzer screen --query 'meconium AND ((birth mode) OR (delivery mode)) AND (microbiome OR microbiota)' \

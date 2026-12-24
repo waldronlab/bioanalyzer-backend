@@ -29,6 +29,12 @@ Output: one CSV row per paper for the searchable table (:data:`CSV_COLUMNS`)
 and one JSONL record per paper with everything, including the raw LLM
 payload, latency and token usage. A failure on one paper is recorded on that
 paper's row (status + masked error) and the run continues.
+
+``likely_signature`` (CSV "Likely signature") is the high-recall flag: not a
+review, and either flagged by the model or possible (signature confidence at
+least :data:`MAYBE_SIGNATURE_CONFIDENCE`). The stricter flag, flagged by the
+model and not a review, is the CSV's last column, "Signature in abstract";
+the model's own flag stays in ``signature_present`` in the JSONL.
 """
 
 from __future__ import annotations
@@ -99,6 +105,14 @@ STATUS_OK = "ok"
 STATUS_ERROR = "error"
 STATUS_NOT_FOUND = "not_found"
 
+# Unflagged papers at or above this signature confidence still count as
+# likely signatures: 0.4 means groups' microbiota were compared but the
+# abstract reports no taxa, so a signature may be in the full text. In
+# same-day benchmarks (PR #159) this raised recall from 93-94% to 98-99% of
+# 245 hand-labelled positives, passing 12-13 of 100 negatives (8-9 for the
+# strict flag; the earlier prompt's flag passed 12).
+MAYBE_SIGNATURE_CONFIDENCE = 0.4
+
 CSV_COLUMNS: Tuple[str, ...] = (
     "PMID",
     "Title",
@@ -116,6 +130,7 @@ CSV_COLUMNS: Tuple[str, ...] = (
     "Host species tags",
     "Sample sources",
     "Condition tags (taxa differ)",
+    "Signature in abstract",
 )
 MULTI_VALUE_SEPARATOR = "; "
 
@@ -959,6 +974,32 @@ def _base_record(pmid: str, record: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
+def is_likely_signature(
+    signature_present: Optional[bool],
+    signature_confidence: Optional[float],
+    is_review: bool,
+) -> bool:
+    """High-recall flag: not a review, and flagged by the model or possible
+    (confidence >= :data:`MAYBE_SIGNATURE_CONFIDENCE`). Without a confidence
+    the model's flag alone decides."""
+    if is_review:
+        return False
+    if signature_present:
+        return True
+    # _as_confidence rounds to 3 places, so a stored 0.4 (or "0.4") compares
+    # as exactly 0.4.
+    conf = _as_confidence(signature_confidence)
+    return conf is not None and conf >= MAYBE_SIGNATURE_CONFIDENCE
+
+
+def _signature_in_abstract(result: Dict[str, Any]) -> Optional[bool]:
+    """Strict flag: the model flagged a signature and it is not a review.
+    None (blank in the CSV) wherever ``likely_signature`` is None."""
+    if result.get("likely_signature") is None:
+        return None
+    return bool(result.get("signature_present") and not result.get("is_review"))
+
+
 async def screen_record(
     pmid: str,
     record: Optional[Dict[str, Any]],
@@ -996,8 +1037,10 @@ async def screen_record(
         out["condition_categories"] = _unique(
             c["category"] for c in fields["conditions"]
         )
-        out["likely_signature"] = bool(
-            fields["signature_present"] and not out["is_review"]
+        out["likely_signature"] = is_likely_signature(
+            fields["signature_present"],
+            fields["signature_confidence"],
+            out["is_review"],
         )
         out["llm_payload"] = payload
         out["llm_attempts"] = attempts
@@ -1057,6 +1100,7 @@ def csv_row(result: Dict[str, Any]) -> Dict[str, str]:
                 if c.get("taxa_differ") is True
             )
         ),
+        "Signature in abstract": _yes_no(_signature_in_abstract(result)),
     }
 
 
@@ -1122,6 +1166,7 @@ def summarize(results: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         "errors": sum(1 for r in results if r.get("status") == STATUS_ERROR),
         "not_found": sum(1 for r in results if r.get("status") == STATUS_NOT_FOUND),
         "likely_signature": sum(1 for r in ok if r.get("likely_signature")),
+        "signature_in_abstract": sum(1 for r in ok if _signature_in_abstract(r)),
         "reviews": sum(1 for r in results if r.get("is_review")),
         "median_latency_s": _median("latency_s"),
         "median_prompt_tokens": _median("prompt_tokens"),

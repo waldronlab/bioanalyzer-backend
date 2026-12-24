@@ -1336,8 +1336,9 @@ def _build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
             "Screen PubMed records from their abstracts alone: a likely-signature "
-            "flag (differential\nabundance reported, and not a review), host "
-            "species, body regions and condition\ncategories, plus the raw tags. "
+            "flag (differential\nabundance reported or possible, and not a "
+            "review), host species, body regions and\ncondition categories, plus "
+            "the raw tags. "
             "One LLM call per abstract, no ontology lookups.\n\n"
             "Examples:\n"
             '  BioAnalyzer screen --query "meconium AND microbiome" --max 50 '
