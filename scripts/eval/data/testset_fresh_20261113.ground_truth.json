@@ -1,0 +1,2463 @@
+{
+  "19533811": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces",
+      "mucosa of small intestine"
+    ],
+    "body_site_ids": [
+      "UBERON:0001204",
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "irritable bowel syndrome"
+    ],
+    "condition_ids": [
+      "MONDO:0005052"
+    ],
+    "sequencing_type": [],
+    "sample_size": [
+      37,
+      40,
+      42,
+      67
+    ]
+  },
+  "21737778": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "colonic mucosa",
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0000317",
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "irritable bowel syndrome"
+    ],
+    "condition_ids": [
+      "MONDO:0005052"
+    ],
+    "sequencing_type": [
+      "pcr"
+    ],
+    "sample_size": [
+      37
+    ]
+  },
+  "21741921": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "irritable bowel syndrome"
+    ],
+    "condition_ids": [
+      "MONDO:0005052"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      55
+    ]
+  },
+  "22622349": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "colorectal mucosa"
+    ],
+    "body_site_ids": [
+      "UBERON:0013067"
+    ],
+    "condition_labels": [
+      "colorectal adenoma"
+    ],
+    "condition_ids": [
+      "MONDO:0005484"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      71
+    ]
+  },
+  "22730468": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "irritable bowel syndrome"
+    ],
+    "condition_ids": [
+      "MONDO:0005052"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      58
+    ]
+  },
+  "22949626": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "antimicrobial agent"
+    ],
+    "condition_ids": [
+      "CHEBI:33281"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      40,
+      48,
+      73,
+      185
+    ]
+  },
+  "23038174": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "diet"
+    ],
+    "condition_ids": [
+      "EFO:0002755"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      56
+    ]
+  },
+  "23071781": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "lung"
+    ],
+    "body_site_ids": [
+      "UBERON:0002048"
+    ],
+    "condition_labels": [
+      "chronic obstructive pulmonary disease"
+    ],
+    "condition_ids": [
+      "MONDO:0005002"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      22,
+      32
+    ]
+  },
+  "23153041": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "skin of body"
+    ],
+    "body_site_ids": [
+      "UBERON:0002097"
+    ],
+    "condition_labels": [
+      "psoriasis"
+    ],
+    "condition_ids": [
+      "MONDO:0005083"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      12
+    ]
+  },
+  "23454028": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "non-alcoholic fatty liver disease"
+    ],
+    "condition_ids": [
+      "MONDO:0013209"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      60
+    ]
+  },
+  "23459324": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "obesity"
+    ],
+    "condition_ids": [
+      "MONDO:0011122"
+    ],
+    "sequencing_type": [
+      "wms"
+    ],
+    "sample_size": [
+      96,
+      172,
+      219,
+      262
+    ]
+  },
+  "23638009": {
+    "host_species": [
+      "mus musculus"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "air pollution"
+    ],
+    "condition_ids": [
+      "ENVO:02500037"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      15,
+      16
+    ]
+  },
+  "23791918": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "chronic fatigue syndrome"
+    ],
+    "condition_ids": [
+      "MONDO:0005404"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      36,
+      37,
+      42
+    ]
+  },
+  "24370189": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "saliva"
+    ],
+    "body_site_ids": [
+      "UBERON:0001836"
+    ],
+    "condition_labels": [
+      "nasopharyngeal squamous cell carcinoma"
+    ],
+    "condition_ids": [
+      "MONDO:0006060"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      6
+    ]
+  },
+  "24451087": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "hiv infection"
+    ],
+    "condition_ids": [
+      "MONDO:0005109"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      40
+    ]
+  },
+  "25057045": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "response to antiviral drug"
+    ],
+    "condition_ids": [
+      "EFO:0010123"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      37
+    ]
+  },
+  "25239901": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "saliva",
+      "throat"
+    ],
+    "body_site_ids": [
+      "UBERON:0000341",
+      "UBERON:0001836"
+    ],
+    "condition_labels": [
+      "squamous cell carcinoma"
+    ],
+    "condition_ids": [
+      "MONDO:0005096"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      55
+    ]
+  },
+  "25278091": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "mouth mucosa"
+    ],
+    "body_site_ids": [
+      "UBERON:0003729"
+    ],
+    "condition_labels": [
+      "alcohol drinking",
+      "smoking behavior"
+    ],
+    "condition_ids": [
+      "EFO:0004318",
+      "EFO:0004329"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      15,
+      16
+    ]
+  },
+  "25432777": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "colorectal carcinoma"
+    ],
+    "condition_ids": [
+      "MONDO:0024331"
+    ],
+    "sequencing_type": [
+      "wms"
+    ],
+    "sample_size": [
+      95,
+      103,
+      114,
+      141
+    ]
+  },
+  "25487798": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "antimicrobial agent"
+    ],
+    "condition_ids": [
+      "CHEBI:33281"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      122
+    ]
+  },
+  "25540641": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "autoimmune type 1 diabetes"
+    ],
+    "condition_ids": [
+      "EFO:0009756"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      76
+    ]
+  },
+  "25882912": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "unipolar depression"
+    ],
+    "condition_ids": [
+      "MONDO:0002009"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      47,
+      59
+    ]
+  },
+  "26069274": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "abnormal stool composition"
+    ],
+    "condition_ids": [
+      "HP:0031685"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": []
+  },
+  "26147207": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "non-hodgkins lymphoma"
+    ],
+    "condition_ids": [
+      "MONDO:0018908"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      43
+    ]
+  },
+  "26151645": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "mucosa of oropharynx"
+    ],
+    "body_site_ids": [
+      "UBERON:0005023"
+    ],
+    "condition_labels": [
+      "pneumonia"
+    ],
+    "condition_ids": [
+      "MONDO:0005249"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      191,
+      214
+    ]
+  },
+  "26258571": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "hiv infection"
+    ],
+    "condition_ids": [
+      "MONDO:0005109"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      22,
+      24
+    ]
+  },
+  "26277095": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "nasal cavity"
+    ],
+    "body_site_ids": [
+      "UBERON:0001707"
+    ],
+    "condition_labels": [
+      "asthma"
+    ],
+    "condition_ids": [
+      "MONDO:0004979"
+    ],
+    "sequencing_type": [
+      "wms"
+    ],
+    "sample_size": [
+      14
+    ]
+  },
+  "26428446": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "anorexia nervosa"
+    ],
+    "condition_ids": [
+      "MONDO:0005351"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      22,
+      28
+    ]
+  },
+  "26551842": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "obesity"
+    ],
+    "condition_ids": [
+      "MONDO:0011122"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      54,
+      60
+    ]
+  },
+  "26606973": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "dental plaque"
+    ],
+    "body_site_ids": [
+      "UBERON:0016482"
+    ],
+    "condition_labels": [
+      "chronic hepatitis b virus infection"
+    ],
+    "condition_ids": [
+      "MONDO:0005366"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      20
+    ]
+  },
+  "26901400": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "endometrium",
+      "ovary"
+    ],
+    "body_site_ids": [
+      "UBERON:0000992",
+      "UBERON:0001295"
+    ],
+    "condition_labels": [
+      "endometriosis"
+    ],
+    "condition_ids": [
+      "MONDO:0005133"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      16,
+      32,
+      64
+    ]
+  },
+  "26962942": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "human immunodeficiency virus"
+    ],
+    "condition_ids": [
+      "NCBITAXON:12721"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      62,
+      82
+    ]
+  },
+  "27115405": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "nephrolithiasis",
+      "urolithiasis"
+    ],
+    "condition_ids": [
+      "MONDO:0008171",
+      "MONDO:0024647"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      29
+    ]
+  },
+  "27171425": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "colorectal cancer"
+    ],
+    "condition_ids": [
+      "MONDO:0005575"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      141
+    ]
+  },
+  "27259999": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "saliva"
+    ],
+    "body_site_ids": [
+      "UBERON:0001836"
+    ],
+    "condition_labels": [
+      "oral squamous cell carcinoma"
+    ],
+    "condition_ids": [
+      "MONDO:0004958"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      11,
+      18,
+      42
+    ]
+  },
+  "27283393": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "saliva"
+    ],
+    "body_site_ids": [
+      "UBERON:0001836"
+    ],
+    "condition_labels": [
+      "behcet's syndrome"
+    ],
+    "condition_ids": [
+      "MONDO:0007191"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      31,
+      46
+    ]
+  },
+  "27346372": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "multiple sclerosis"
+    ],
+    "condition_ids": [
+      "MONDO:0005301"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      67
+    ]
+  },
+  "27474122": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "skin of body"
+    ],
+    "body_site_ids": [
+      "UBERON:0002097"
+    ],
+    "condition_labels": [
+      "age",
+      "atopic eczema"
+    ],
+    "condition_ids": [
+      "EFO:0000246",
+      "MONDO:0004980"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      58,
+      118,
+      128,
+      138
+    ]
+  },
+  "27499582": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "obesity"
+    ],
+    "condition_ids": [
+      "MONDO:0011122"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      20
+    ]
+  },
+  "27527070": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "acute lymphoblastic leukemia"
+    ],
+    "condition_ids": [
+      "MONDO:0004967"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      51
+    ]
+  },
+  "27591074": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "parkinson's disease"
+    ],
+    "condition_ids": [
+      "MONDO:0005180"
+    ],
+    "sequencing_type": [
+      "pcr"
+    ],
+    "sample_size": [
+      44,
+      68
+    ]
+  },
+  "27609659": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "skin of forearm"
+    ],
+    "body_site_ids": [
+      "UBERON:0003403"
+    ],
+    "condition_labels": [
+      "atopic eczema"
+    ],
+    "condition_ids": [
+      "MONDO:0004980"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      20
+    ]
+  },
+  "27625705": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "hepatitis"
+    ],
+    "condition_ids": [
+      "HP:0012115"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      14
+    ]
+  },
+  "27640125": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "chronic kidney disease",
+      "stage 5 chronic kidney disease"
+    ],
+    "condition_ids": [
+      "EFO:0009909",
+      "MONDO:0005300"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      16,
+      21
+    ]
+  },
+  "27827448": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "age",
+      "delivery method"
+    ],
+    "condition_ids": [
+      "EFO:0000246",
+      "EFO:0000395"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      14,
+      15,
+      29
+    ]
+  },
+  "27912057": {
+    "host_species": [
+      "mus musculus"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "parkinson's disease"
+    ],
+    "condition_ids": [
+      "MONDO:0005180"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      12
+    ]
+  },
+  "28362071": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "hiv infection"
+    ],
+    "condition_ids": [
+      "MONDO:0005109"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      26,
+      29,
+      30,
+      36,
+      37,
+      43,
+      46,
+      50,
+      66
+    ]
+  },
+  "28388647": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "hiv infection"
+    ],
+    "condition_ids": [
+      "MONDO:0005109"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      44
+    ]
+  },
+  "28512451": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces",
+      "meconium"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988",
+      "UBERON:0007109"
+    ],
+    "condition_labels": [
+      "cesarean section",
+      "premature birth"
+    ],
+    "condition_ids": [
+      "EFO:0003917",
+      "EFO:0009636"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      9,
+      10,
+      12,
+      13,
+      15
+    ]
+  },
+  "28536926": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "parkinson's disease"
+    ],
+    "condition_ids": [
+      "MONDO:0005180"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      38
+    ]
+  },
+  "28538678": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "diet"
+    ],
+    "condition_ids": [
+      "EFO:0002755"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      6
+    ]
+  },
+  "28538949": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "axilla skin"
+    ],
+    "body_site_ids": [
+      "UBERON:0015474"
+    ],
+    "condition_labels": [
+      "hidradenitis suppurativa"
+    ],
+    "condition_ids": [
+      "MONDO:0006559"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      54,
+      59
+    ]
+  },
+  "28561276": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "chronic hepatitis c virus infection"
+    ],
+    "condition_ids": [
+      "MONDO:0005354"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      88,
+      95,
+      107
+    ]
+  },
+  "28683818": {
+    "host_species": [
+      "mus musculus"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "response to anti-tuberculosis drug"
+    ],
+    "condition_ids": [
+      "EFO:0007918"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      6,
+      7,
+      8,
+      36
+    ]
+  },
+  "28743816": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "skin of penis"
+    ],
+    "body_site_ids": [
+      "UBERON:0001331"
+    ],
+    "condition_labels": [
+      "hiv infection"
+    ],
+    "condition_ids": [
+      "MONDO:0005109"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      182
+    ]
+  },
+  "28844190": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "saliva"
+    ],
+    "body_site_ids": [
+      "UBERON:0001836"
+    ],
+    "condition_labels": [
+      "smoking behavior"
+    ],
+    "condition_ids": [
+      "EFO:0004318"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      20
+    ]
+  },
+  "28852861": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "crohn's disease",
+      "ulcerative colitis"
+    ],
+    "condition_ids": [
+      "MONDO:0005011",
+      "MONDO:0005101"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      40,
+      57,
+      69
+    ]
+  },
+  "28860468": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "vaginal fluid"
+    ],
+    "body_site_ids": [
+      "UBERON:0036243"
+    ],
+    "condition_labels": [
+      "human papilloma virus infection"
+    ],
+    "condition_ids": [
+      "MONDO:0005161"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      55,
+      72
+    ]
+  },
+  "28874767": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "carrier status",
+      "delivery method",
+      "population"
+    ],
+    "condition_ids": [
+      "EFO:0000395",
+      "EFO:0007658",
+      "IDOMAL:0001254"
+    ],
+    "sequencing_type": [
+      "16s",
+      "pcr"
+    ],
+    "sample_size": [
+      47,
+      52,
+      83,
+      99
+    ]
+  },
+  "28932201": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "uterus"
+    ],
+    "body_site_ids": [
+      "UBERON:0000995"
+    ],
+    "condition_labels": [
+      "gestational diabetes"
+    ],
+    "condition_ids": [
+      "MONDO:0005406"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      20
+    ]
+  },
+  "29031597": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "right lung middle lobe bronchiole"
+    ],
+    "body_site_ids": [
+      "UBERON:0012068"
+    ],
+    "condition_labels": [
+      "asthma"
+    ],
+    "condition_ids": [
+      "MONDO:0004979"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      26
+    ]
+  },
+  "29091972": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "disease staging",
+      "timepoint"
+    ],
+    "condition_ids": [
+      "EFO:0000410",
+      "EFO:0000724"
+    ],
+    "sequencing_type": [
+      "pcr"
+    ],
+    "sample_size": [
+      29,
+      35,
+      36,
+      64
+    ]
+  },
+  "29097494": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "disease progression measurement",
+      "non-small cell lung carcinoma",
+      "renal cell carcinoma"
+    ],
+    "condition_ids": [
+      "EFO:0008336",
+      "MONDO:0005086",
+      "MONDO:0005233"
+    ],
+    "sequencing_type": [
+      "wms"
+    ],
+    "sample_size": [
+      32,
+      78,
+      200
+    ]
+  },
+  "29167295": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "asthma"
+    ],
+    "condition_ids": [
+      "MONDO:0004979"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      207,
+      288,
+      324,
+      476,
+      493,
+      545,
+      795
+    ]
+  },
+  "29190829": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "breast"
+    ],
+    "body_site_ids": [
+      "UBERON:0000310"
+    ],
+    "condition_labels": [
+      "breast carcinoma"
+    ],
+    "condition_ids": [
+      "MONDO:0004989"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      740
+    ]
+  },
+  "29196767": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "bulbar conjunctiva"
+    ],
+    "body_site_ids": [
+      "UBERON:0010306"
+    ],
+    "condition_labels": [
+      "age at assessment",
+      "biological sex"
+    ],
+    "condition_ids": [
+      "EFO:0008007",
+      "PATO:0000047"
+    ],
+    "sequencing_type": [
+      "wms"
+    ],
+    "sample_size": [
+      90
+    ]
+  },
+  "29207565": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "meconium"
+    ],
+    "body_site_ids": [
+      "UBERON:0007109"
+    ],
+    "condition_labels": [
+      "cesarean section"
+    ],
+    "condition_ids": [
+      "EFO:0009636"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      20,
+      80
+    ]
+  },
+  "29242550": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "vagina"
+    ],
+    "body_site_ids": [
+      "UBERON:0000996"
+    ],
+    "condition_labels": [
+      "gestational age"
+    ],
+    "condition_ids": [
+      "EFO:0005112"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      335
+    ]
+  },
+  "29276170": {
+    "host_species": [
+      "mus musculus"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "high fat diet"
+    ],
+    "condition_ids": [
+      "EFO:0002757"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      12
+    ]
+  },
+  "29388394": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "obesity"
+    ],
+    "condition_ids": [
+      "MONDO:0011122"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      58,
+      80,
+      138
+    ]
+  },
+  "29470389": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "diet"
+    ],
+    "condition_ids": [
+      "EFO:0002755"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      270
+    ]
+  },
+  "29518419": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "nasal cavity"
+    ],
+    "body_site_ids": [
+      "UBERON:0001707"
+    ],
+    "condition_labels": [
+      "asthma"
+    ],
+    "condition_ids": [
+      "MONDO:0004979"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      41,
+      51,
+      52,
+      72
+    ]
+  },
+  "29554907": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "antimicrobial agent"
+    ],
+    "condition_ids": [
+      "CHEBI:33281"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      22,
+      24
+    ]
+  },
+  "29592876": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "response to allogeneic hematopoietic stem cell transplant"
+    ],
+    "condition_ids": [
+      "EFO:0007044"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      18
+    ]
+  },
+  "29625474": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "ankylosing spondylitis",
+      "anterior uveitis"
+    ],
+    "condition_ids": [
+      "MONDO:0005306",
+      "MONDO:0006651"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      36,
+      57,
+      61,
+      78
+    ]
+  },
+  "29740427": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "graft versus host disease"
+    ],
+    "condition_ids": [
+      "MONDO:0013730"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      32,
+      79,
+      81
+    ]
+  },
+  "29774014": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "mouth"
+    ],
+    "body_site_ids": [
+      "UBERON:0000165"
+    ],
+    "condition_labels": [
+      "squamous cell carcinoma"
+    ],
+    "condition_ids": [
+      "MONDO:0005096"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      92,
+      117,
+      141
+    ]
+  },
+  "29859859": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "schizophrenia"
+    ],
+    "condition_ids": [
+      "MONDO:0005090"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      82
+    ]
+  },
+  "29922272": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "obesity"
+    ],
+    "condition_ids": [
+      "MONDO:0011122"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      24,
+      32,
+      37,
+      45
+    ]
+  },
+  "29971220": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "gastric cancer"
+    ],
+    "condition_ids": [
+      "MONDO:0001056"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      23,
+      25,
+      29,
+      32,
+      40,
+      47
+    ]
+  },
+  "30042470": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "antimicrobial agent",
+      "delivery method",
+      "number of siblings"
+    ],
+    "condition_ids": [
+      "CHEBI:33281",
+      "EFO:0000395",
+      "EFO:0009713"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      19,
+      24,
+      33
+    ]
+  },
+  "30051546": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "bipolar disorder"
+    ],
+    "condition_ids": [
+      "MONDO:0004985"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      37,
+      42
+    ]
+  },
+  "30077182": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces",
+      "saliva"
+    ],
+    "body_site_ids": [
+      "UBERON:0001836",
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "behcet's syndrome",
+      "response to transplant"
+    ],
+    "condition_ids": [
+      "EFO:0007043",
+      "MONDO:0007191"
+    ],
+    "sequencing_type": [
+      "16s",
+      "wms"
+    ],
+    "sample_size": [
+      8,
+      58,
+      76
+    ]
+  },
+  "30122883": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "tongue"
+    ],
+    "body_site_ids": [
+      "UBERON:0001723"
+    ],
+    "condition_labels": [
+      "chronic hepatitis b virus infection"
+    ],
+    "condition_ids": [
+      "MONDO:0005366"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      47,
+      50,
+      53
+    ]
+  },
+  "30154758": {
+    "host_species": [
+      "sus scrofa domesticus"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "maternal milk",
+      "pregnancy"
+    ],
+    "condition_ids": [
+      "EFO:0002950",
+      "XCO:0000415"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      20
+    ]
+  },
+  "30237489": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "meconium"
+    ],
+    "body_site_ids": [
+      "UBERON:0007109"
+    ],
+    "condition_labels": [
+      "neonatal jaundice"
+    ],
+    "condition_ids": [
+      "EFO:1000739"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      301
+    ]
+  },
+  "30239655": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "mesenteric lymph node"
+    ],
+    "body_site_ids": [
+      "UBERON:0002509"
+    ],
+    "condition_labels": [
+      "inflammatory bowel disease"
+    ],
+    "condition_ids": [
+      "MONDO:0005265"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      13
+    ]
+  },
+  "30257444": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "obesity"
+    ],
+    "condition_ids": [
+      "MONDO:0011122"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      92
+    ]
+  },
+  "30365522": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces",
+      "mucosa of small intestine"
+    ],
+    "body_site_ids": [
+      "UBERON:0001204",
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "necrotizing enterocolitis"
+    ],
+    "condition_ids": [
+      "MONDO:0005313"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      24
+    ]
+  },
+  "30395655": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "mouth"
+    ],
+    "body_site_ids": [
+      "UBERON:0000165"
+    ],
+    "condition_labels": [
+      "age",
+      "human papilloma virus infection"
+    ],
+    "condition_ids": [
+      "EFO:0000246",
+      "MONDO:0005161"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      22,
+      35
+    ]
+  },
+  "30412600": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "colorectal mucosa",
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988",
+      "UBERON:0013067"
+    ],
+    "condition_labels": [
+      "colorectal cancer"
+    ],
+    "condition_ids": [
+      "MONDO:0005575"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      84,
+      588
+    ]
+  },
+  "30459400": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "saliva"
+    ],
+    "body_site_ids": [
+      "UBERON:0001836"
+    ],
+    "condition_labels": [
+      "osteoarthritis",
+      "rheumatoid arthritis"
+    ],
+    "condition_ids": [
+      "MONDO:0005178",
+      "MONDO:0008383"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      177,
+      332
+    ]
+  },
+  "30541450": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "obesity"
+    ],
+    "condition_ids": [
+      "MONDO:0011122"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      136
+    ]
+  },
+  "30548192": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "colorectal cancer"
+    ],
+    "condition_ids": [
+      "MONDO:0005575"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      47,
+      62
+    ]
+  },
+  "30551387": {
+    "host_species": [
+      "rattus norvegicus"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "traditional chinese medicine type"
+    ],
+    "condition_ids": [
+      "EFO:0007637"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      20,
+      30
+    ]
+  },
+  "30568265": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "obesity"
+    ],
+    "condition_ids": [
+      "MONDO:0011122"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      502
+    ]
+  },
+  "30643289": {
+    "host_species": [
+      "mus musculus"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "milk allergic reaction"
+    ],
+    "condition_ids": [
+      "EFO:0007369"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      17
+    ]
+  },
+  "30656437": {
+    "host_species": [
+      "rattus norvegicus"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "titanium dioxide nanoparticle"
+    ],
+    "condition_ids": [
+      "CHEBI:51050"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      8
+    ]
+  },
+  "30738924": {
+    "host_species": [
+      "sus scrofa domesticus"
+    ],
+    "body_site_labels": [
+      "colon",
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001155",
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "ascariasis"
+    ],
+    "condition_ids": [
+      "MONDO:0005654"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      9,
+      14
+    ]
+  },
+  "30813950": {
+    "host_species": [
+      "homo sapiens"
+    ],
+    "body_site_labels": [
+      "feces"
+    ],
+    "body_site_ids": [
+      "UBERON:0001988"
+    ],
+    "condition_labels": [
+      "environmental exposure measurement"
+    ],
+    "condition_ids": [
+      "EFO:0008360"
+    ],
+    "sequencing_type": [
+      "16s"
+    ],
+    "sample_size": [
+      90
+    ]
+  }
+}

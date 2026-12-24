@@ -123,6 +123,7 @@ def test_returned_dict_contents_are_unchanged(retriever, monkeypatch):
         "publication_date",
         "mesh_terms",
         "keywords",
+        "publication_types",
     }
 
 

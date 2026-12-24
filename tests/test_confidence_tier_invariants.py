@@ -45,6 +45,7 @@ _AUTO_CASES = [
     (normalize_body_site, "feces"),
     (normalize_body_site, "lung"),
     (normalize_body_site, "tongue"),
+    (normalize_body_site, "Mouth"),  # own static key since #147
     (normalize_condition, "Parkinson's disease"),
     (normalize_condition, "Crohn disease"),
     (normalize_condition, "COVID-19"),
@@ -58,7 +59,6 @@ _AUTO_CASES = [
 _REVIEW_CASES = [
     (normalize_body_site, "Small intestine"),  # ambiguous vs "intestine"->feces
     (normalize_body_site, "Ascending colon"),  # local-store override, capped <1.0
-    (normalize_body_site, "Mouth"),  # locally ambiguous vs "oral opening"
     (normalize_body_site, "Dental plaque"),  # local-store override
     (
         normalize_condition,

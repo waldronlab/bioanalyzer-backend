@@ -18,6 +18,39 @@ except ImportError:
     logger.warning("LiteLLM not available. Install with: pip install litellm")
 
 
+def _usage_dict(response: Any) -> Dict[str, int]:
+    """Token counts from a LiteLLM response, or {} when it reports none.
+
+    Keys: prompt_tokens, completion_tokens, total_tokens, plus
+    reasoning_tokens (thinking models) and cached_tokens (prompt cache hits)
+    when the provider reports them.
+    """
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return {}
+
+    def _get(obj: Any, key: str) -> Any:
+        if obj is None:
+            return None
+        if isinstance(obj, dict):
+            return obj.get(key)
+        return getattr(obj, key, None)
+
+    out: Dict[str, int] = {}
+    for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        value = _get(usage, key)
+        if isinstance(value, (int, float)):
+            out[key] = int(value)
+    for parent, key, name in (
+        ("completion_tokens_details", "reasoning_tokens", "reasoning_tokens"),
+        ("prompt_tokens_details", "cached_tokens", "cached_tokens"),
+    ):
+        value = _get(_get(usage, parent), key)
+        if isinstance(value, (int, float)):
+            out[name] = int(value)
+    return out
+
+
 class LLMProvider(str, Enum):
     """Supported LLM providers."""
 
@@ -231,6 +264,7 @@ class LLMProviderManager:
         *,
         json_mode: bool = False,
         seed: Optional[int] = None,
+        reasoning_effort: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Send a chat completion request using LiteLLM.
@@ -248,15 +282,23 @@ class LLMProviderManager:
                 it natively; see supports_json_mode().
             seed: Sampling seed. None uses ``LLM_SEED`` (default 0). Only
                 sent to providers that accept one; see supports_seed().
+            reasoning_effort: LiteLLM's ``reasoning_effort`` for thinking
+                models ("disable", "low", "medium", "high"); None (default)
+                sends nothing and keeps the provider's default. Dropped by
+                LiteLLM for models that don't take it.
 
         Returns:
-            Response dict with 'text' and 'confidence' keys
+            Response dict with 'text', 'confidence' and 'usage' (token
+            counts, see _usage_dict) keys; on failure 'error' and
+            'error_type' instead of 'usage'.
         """
         import asyncio
 
         sampling = self._build_sampling_kwargs(
             temperature=temperature, seed=seed, json_mode=json_mode
         )
+        if reasoning_effort:
+            sampling["reasoning_effort"] = reasoning_effort
 
         try:
             response = await asyncio.wait_for(
@@ -284,6 +326,7 @@ class LLMProviderManager:
                 "confidence": confidence,
                 "model": self.model,
                 "provider": self.provider.value,
+                "usage": _usage_dict(response),
             }
         except asyncio.TimeoutError:
             logger.error(f"LLM request timed out after {timeout}s")
@@ -300,6 +343,9 @@ class LLMProviderManager:
                 "text": f"Error: {safe_error}",
                 "confidence": 0.0,
                 "error": safe_error,
+                # Exception class name (e.g. "RateLimitError"), so a caller
+                # can tell a retryable provider error from a hard failure.
+                "error_type": type(e).__name__,
             }
 
     async def analyze_image(

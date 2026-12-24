@@ -433,6 +433,7 @@ class TestGetTextsForAnalysisAsync:
             "publication_date": "2021",
             "mesh_terms": [],
             "keywords": [],
+            "publication_types": [],
         }
 
     def test_skips_fulltext_when_use_fulltext_false(self, retriever, monkeypatch):
@@ -461,6 +462,7 @@ class TestGetTextsForAnalysisAsync:
             "publication_date": "2021",
             "mesh_terms": [],
             "keywords": [],
+            "publication_types": [],
         }
 
     def test_metadata_timeout_returns_empty_strings(self, retriever, monkeypatch):
@@ -489,6 +491,7 @@ class TestGetTextsForAnalysisAsync:
             "publication_date": "",
             "mesh_terms": [],
             "keywords": [],
+            "publication_types": [],
         }
 
     def test_metadata_network_error_returns_empty_dict_fields(
@@ -515,6 +518,7 @@ class TestGetTextsForAnalysisAsync:
             "publication_date": "",
             "mesh_terms": [],
             "keywords": [],
+            "publication_types": [],
         }
 
     def test_fulltext_network_error_falls_back_to_empty_string(
@@ -550,6 +554,7 @@ class TestGetTextsForAnalysisAsync:
             "publication_date": "2021",
             "mesh_terms": [],
             "keywords": [],
+            "publication_types": [],
         }
 
 
