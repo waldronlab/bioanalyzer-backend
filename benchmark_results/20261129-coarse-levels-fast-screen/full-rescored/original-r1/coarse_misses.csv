@@ -1,0 +1,9 @@
+PMID,level,curated,predicted,predicted_tags
+38980075,region,"mouth (UBERON:0016484, subgingival dental plaque)",,submucosal plaques||
+39682194,region,"gut (UBERON:0001052, UBERON:0001155, UBERON:0001159, UBERON:0013067, colon, colorectal mucosa, rectum, sigmoid colon)",,tumor and non-tumor adjacent mucosal tissues||; tumor||; non-tumor adjacent mucosal tissues||
+31067473,category,"host characteristic (EFO:0000651, phenotype)",environment or lifestyle,co-housing||environment or lifestyle; F2-generation littermates||
+31583533,category,"drug or treatment (CHEBI:33281, antimicrobial agent)",,lactulose||
+36539569,category,"digestive disease (MONDO:0005649, appendicitis)",drug or treatment,appendectomy|EFO:0600086|drug or treatment
+38113233,category,"digestive disease (MONDO:0002269, gastroenteritis)",host characteristic,Ethnic group|EFO:0001799|host characteristic
+38381714,category,"study design or method (EFO:0010130, health study participation)",environment or lifestyle,Response to exercise|EFO:0007768|environment or lifestyle
+38798019,category,"drug or treatment (EFO:0020001, drug resistance)",study design or method,Gut microbiome measurement|EFO:0007874|study design or method
