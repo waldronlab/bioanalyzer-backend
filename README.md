@@ -149,7 +149,10 @@ column.
 
 ### Browse the list
 
+The table opens `data/candidate_papers.csv` by default:
+
 ```bash
+BioAnalyzer screen --query "meconium AND microbiome" -o data/candidate_papers.csv
 BioAnalyzer run table    # http://localhost:8501
 ```
 
