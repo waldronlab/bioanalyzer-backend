@@ -284,6 +284,16 @@ def test_cap_queues_the_rest_ahead_of_newer_papers(env):
     assert env.state()["pending_pmids"] == ["9"]
 
 
+def test_backlog_above_the_retry_limit_is_never_dropped(env):
+    """The retry limit is for failed papers; it must not trim the queue, which
+    is rewritten on every run."""
+    hits = [str(p) for p in range(1000, 1000 + base._MAX_RETRIES_PER_RUN + 50)]
+    env.run(hits, "--max-pmids-per-run", "1")
+    env.next_day()
+    env.run([], "--max-pmids-per-run", "1")
+    assert set(env.rows()) | set(env.state()["pending_pmids"]) == set(hits)
+
+
 def test_runtime_limit_keeps_finished_papers(env):
     env.llm.hanging = {"2"}
     assert env.run(["1", "2", "3"], "--max-runtime-minutes", "0.01") == 0

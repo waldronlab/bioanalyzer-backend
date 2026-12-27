@@ -146,52 +146,55 @@ fallback for one TTL (24 h); then stop reading the old table. No in-place
 `ALTER` of `analysis_cache`, so an older container keeps working on the old
 table throughout.
 
-## Daily curator pipeline state
+## Daily candidate pipeline state
 
-`scripts/curator_daily_pipeline.py` (run daily by
+`scripts/candidate_daily_pipeline.py` (run daily by
 `.github/workflows/curator-daily-update.yml`) records its progress in the
-state file (`--state-file`, `data/curator_analyzed_pmids.json` in the
-workflow). The keys are described at the top of the script. In short:
+state file (`--state-file`, `data/candidate_papers_state.json` in the
+workflow). It shares its state and retry code with the manual tool
+`scripts/curator_daily_pipeline.py`, which describes the keys at the top. In
+short:
 
 - A PMID is added to `analyzed_pmids` only after its row has been written to
   the output CSV.
-- `pending_pmids` is written before any analysis starts. A run that is
-  killed leaves its PMIDs there, and the next run analyses them first.
+- `pending_pmids` is written before any paper is screened. A run that is
+  killed leaves its PMIDs there, and the next run screens them first.
 - Failed PMIDs (`failed_attempts`, `failed_at`) and parked ones (`given_up`)
   are retried from the state file whether or not the PubMed search still
   returns them. Before, a PMID was retried only if the search returned it
   again, so a paper that failed and then aged out of the search window was
   never analysed.
-- Retry policy flags (defaults in brackets):
+- Retry policy. The daily job uses the defaults in brackets; the flags exist
+  only on the manual tool:
   - `--retry-interval-hours` [0, i.e. the next run]
   - `--max-failed-runs` [3]: failures before a PMID is parked
   - `--give-up-cooldown-days` [30]: wait before a parked PMID is tried again
   - `--max-retries-per-run` [100]
   - `--no-retry-failed`: turns retrying from the state file off
-- An HTTP 400 means the API rejected the PMID itself. It goes to
+- Manual tool only: an HTTP 400 means the API rejected the PMID itself. It goes to
   `invalid_pmids` and is retried only with `--no-skip-analyzed`.
 - The file is replaced atomically: written to a temporary file, then renamed.
 - Both files are written atomically (temporary file, then rename), so a
   killed run never leaves a half-written file.
 - `--max-pmids-per-run` and `--max-runtime-minutes` bound a run. PMIDs they
   leave over stay pending and go first next time; they never count as
-  failures. The workflow stops starting papers after 85 minutes, before its
-  100-minute step timeout, so a slow day still publishes what it did.
+  failures. The workflow stops screening after 45 minutes, before its
+  60-minute step timeout, so a slow day still publishes what it did.
 
 What the workflow commits after the pipeline step:
 
 | Pipeline step | Commits |
 |---|---|
-| succeeded | CSV and state ("daily curator predictions update") |
-| failed or timed out, CSV untouched | state only ("record curator pipeline state after a failed run"), so failures and pending PMIDs carry over |
+| succeeded | CSV and state ("daily candidate papers update") |
+| failed or timed out, CSV untouched | state only ("record candidate pipeline state after a failed run"), so failures and pending PMIDs carry over |
 | failed or timed out after writing the CSV | nothing (warning in the log) |
 | skipped, run cancelled, or job timed out | nothing (the step doesn't run) |
-| manual run with **publish** off | nothing; the files are in the run's `curator-output-<run id>` artifact |
+| manual run with **publish** off | nothing; the files are in the run's `candidate-papers-<run id>` artifact |
 
 So curator-desk, which publishes the CSV from `main`, only ever sees a CSV
 from a successful run.
 
-The workflow only analyses anything when the repository secrets
+The workflow only screens anything when the repository secrets
 `GEMINI_API_KEY` and `NCBI_API_KEY` (and ideally `BIOANALYZER_EMAIL`) are
 set; otherwise `check-secrets` skips the job. As of 2026-12-08 they were not
 set, so every scheduled run had skipped it.
@@ -199,10 +202,10 @@ set, so every scheduled run had skipped it.
 Workflow safety properties (pinned by `tests/test_deployment_config.py`):
 
 - The workflow token is read-only; only `analyze-and-publish` can write.
-- Secrets reach only the steps that use them (API start, pipeline), never
+- Secrets reach only the steps that use them (the pipeline step and the commit step), never
   `pip install`.
 - The checkout doesn't keep the token; only the commit step uses it.
-- The pipeline step's 100-minute timeout fires before the job's 120, so a
+- The pipeline step's 60-minute timeout fires before the job's 90, so a
   hung run still reaches the commit step. A cancelled run or a job-level
   timeout skips the commit.
 - Runs never overlap (`concurrency`).
@@ -213,9 +216,9 @@ Workflow safety properties (pinned by `tests/test_deployment_config.py`):
 - `notify-curator-desk.yml` rebuilds curator-desk only after successful runs
   on the default branch. That condition is read from the copy on `main`, so
   it applies once this change is merged.
-- Manual inputs are checked before anything is installed: `max_results` must
-  be 1-500 (the discovery query matches about 60,000 papers),
-  `max_pmids` a whole number.
+- Manual inputs are checked before anything is installed: `lookback_days`
+  must be 0-90 and `max_pmids` 1-2000 (the discovery query matches about
+  60,000 papers).
 - Actions are pinned to full commit SHAs (the commit each version tag pointed
   to on 2026-12-08); dependencies are pinned by `requirements.lock.txt`.
 
