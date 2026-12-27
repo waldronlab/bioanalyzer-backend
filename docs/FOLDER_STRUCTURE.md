@@ -72,7 +72,8 @@ BioAnalyzer-Backend/
 │   ├── cli.py                     # BioAnalyzerCLI - argument parsing + dispatch
 │   ├── cli_rendering.py           # Output renderers (table/csv/json/xml/curator_desk_csv)
 │   ├── main.py                    # Entry point for `python -m scripts.main` / installed CLI
-│   ├── curator_daily_pipeline.py, feedback_aggregate.py   # Scheduled/batch ops scripts
+│   ├── candidate_daily_pipeline.py    # Daily job: screen new papers into data/candidate_papers.csv
+│   ├── curator_daily_pipeline.py, feedback_aggregate.py   # Manual batch tools
 │   ├── eval/                      # Offline evaluation: screening, search-recall + ontology benchmarks
 │   ├── ops/                       # Log cleanup/dashboard/performance-monitor utilities
 │   └── dev/                       # Local dev-only helper scripts
