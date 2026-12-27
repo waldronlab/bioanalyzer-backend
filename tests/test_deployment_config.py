@@ -9,6 +9,8 @@ production-hardening decisions so they aren't undone by accident:
   keeps its state after a failed or timed-out pipeline step.
 """
 
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -88,7 +90,7 @@ def test_secrets_are_not_exposed_to_the_whole_job(workflow):
 def test_checkout_does_not_persist_the_token(workflow):
     checkout = _steps(workflow)["Checkout"]
     assert checkout["with"]["persist-credentials"] is False
-    commit = _steps(workflow)["Commit predictions"]
+    commit = _steps(workflow)["Commit candidate papers"]
     assert commit["env"]["GH_TOKEN"] == "${{ github.token }}"
     assert "extraheader" in commit["run"]
     assert "git config --global" not in commit["run"]
@@ -96,15 +98,15 @@ def test_checkout_does_not_persist_the_token(workflow):
 
 def test_state_is_committed_after_failed_or_timed_out_runs(workflow):
     steps = _steps(workflow)
-    assert steps["Run curator pipeline"]["id"] == "pipeline"
+    assert steps["Run candidate pipeline"]["id"] == "pipeline"
     assert (
-        steps["Commit predictions"]["if"]
+        steps["Commit candidate papers"]["if"]
         == "${{ !cancelled() && steps.pipeline.outcome != 'skipped' }}"
     )
     # The step's own timeout must fire before the job's, or the job is
     # cancelled and the commit step never runs.
     job_timeout = workflow["jobs"]["analyze-and-publish"]["timeout-minutes"]
-    assert steps["Run curator pipeline"]["timeout-minutes"] < job_timeout
+    assert steps["Run candidate pipeline"]["timeout-minutes"] < job_timeout
 
 
 def test_runs_never_overlap(workflow):
@@ -115,9 +117,9 @@ def test_runs_never_overlap(workflow):
 
 
 def test_only_the_data_files_are_committed(workflow):
-    run = _steps(workflow)["Commit predictions"]["run"]
+    run = _steps(workflow)["Commit candidate papers"]["run"]
     assert "git add -A" not in run and "git add ." not in run
-    assert "data/curator_predictions.csv data/curator_analyzed_pmids.json" in run
+    assert "data/candidate_papers.csv data/candidate_papers_state.json" in run
 
 
 # --------------------------------------------------------------------------- #
@@ -133,51 +135,111 @@ def test_manual_runs_can_cap_papers_and_turn_publishing_off(workflow):
         "required": False,
         "default": True,
     }
-    assert inputs["max_pmids"]["default"] == "0"
+    assert inputs["max_pmids"]["default"] == "500"
     env = workflow["jobs"]["analyze-and-publish"]["env"]
     assert (
         env["PUBLISH"]
         == "${{ github.event_name != 'workflow_dispatch' || inputs.publish }}"
     )
-    run = _steps(workflow)["Run curator pipeline"]["run"]
+    run = _steps(workflow)["Run candidate pipeline"]["run"]
     assert '--max-pmids-per-run "$MAX_PMIDS"' in run
-    # Stops starting papers before the step's own timeout.
+    # Stops screening before the step's own timeout.
     minutes = int(run.split("--max-runtime-minutes")[1].split()[0])
-    assert minutes < _steps(workflow)["Run curator pipeline"]["timeout-minutes"]
+    assert minutes < _steps(workflow)["Run candidate pipeline"]["timeout-minutes"]
 
 
 def test_inputs_are_checked_before_anything_is_installed(workflow):
     names = [s.get("name") for s in workflow["jobs"]["analyze-and-publish"]["steps"]]
     assert names.index("Check inputs") < names.index("Install dependencies")
-    assert "MAX_RESULTS > 500" in _steps(workflow)["Check inputs"]["run"]
+
+
+@pytest.mark.parametrize(
+    "lookback, max_pmids, ok",
+    [
+        ("0", "500", True),
+        ("90", "2000", True),
+        ("91", "500", False),
+        ("0", "0", False),
+        ("0", "2001", False),
+        ("", "500", False),
+        ("-1", "500", False),
+        ("08", "500", False),
+        ("7", "99999999999999999999", False),
+        ("7; id", "500", False),
+    ],
+)
+def test_input_check_accepts_only_bounded_numbers(workflow, lookback, max_pmids, ok):
+    run = subprocess.run(
+        ["bash", "-e", "-c", _steps(workflow)["Check inputs"]["run"]],
+        env={
+            "PATH": os.environ["PATH"],
+            "LOOKBACK_DAYS": lookback,
+            "MAX_PMIDS": max_pmids,
+            "PUBLISH": "false",
+            "GITHUB_REF_NAME": "test",
+        },
+        capture_output=True,
+    )
+    assert (run.returncode == 0) is ok
+
+
+def test_daily_job_screens_without_an_api_server(workflow):
+    text = yaml.safe_dump(workflow)
+    assert "scripts/candidate_daily_pipeline.py" in text
+    assert "scripts/main.py" not in text and "BIOANALYZER_API_URL" not in text
+
+
+def test_only_the_pipeline_step_gets_secrets(workflow):
+    with_secrets = [
+        name
+        for name, step in _steps(workflow).items()
+        if "secrets." in yaml.safe_dump(step)
+    ]
+    assert with_secrets == ["Run candidate pipeline"]
 
 
 def test_failed_runs_never_publish_the_csv(workflow):
-    run = _steps(workflow)["Commit predictions"]["run"]
+    run = _steps(workflow)["Commit candidate papers"]["run"]
     success_branch, failure_branch = run.split("else", 1)
     assert '[ "$PIPELINE_OUTCOME" = "success" ]' in success_branch
     assert (
-        "data/curator_predictions.csv data/curator_analyzed_pmids.json"
-        in success_branch
+        "data/candidate_papers.csv data/candidate_papers_state.json" in success_branch
     )
     failure_files = failure_branch.split('files="')[1].split('"')[0]
-    assert failure_files == "data/curator_analyzed_pmids.json"
+    assert failure_files == "data/candidate_papers_state.json"
     assert 'if [ "$PUBLISH" != "true" ]' in run
     assert 'if [ "$REF_TYPE" != "branch" ]' in run
     assert 'push origin "HEAD:$GITHUB_REF_NAME"' in run
 
 
-def test_output_files_are_kept_as_an_artifact_without_the_api_log(workflow):
+def test_output_files_are_kept_as_an_artifact(workflow):
     step = _steps(workflow)["Keep output files"]
     assert step["uses"].startswith("actions/upload-artifact@")
-    assert "api.log" not in step["with"]["path"]
+    assert step["with"]["path"].split() == [
+        "data/candidate_papers.csv",
+        "data/candidate_papers_state.json",
+    ]
 
 
-def test_curator_desk_is_only_notified_for_the_default_branch():
-    wf = yaml.safe_load(
-        (ROOT / ".github" / "workflows" / "notify-curator-desk.yml").read_text("utf-8")
-    )
-    condition = wf["jobs"]["notify"]["if"]
+@pytest.fixture(scope="module")
+def notify_workflow():
+    path = ROOT / ".github" / "workflows" / "notify-curator-desk.yml"
+    return yaml.safe_load(path.read_text("utf-8"))
+
+
+def test_curator_desk_is_notified_for_the_new_and_the_old_csv(
+    notify_workflow, workflow
+):
+    on = notify_workflow[True]  # YAML 1.1: on -> True
+    assert on["push"]["paths"] == [
+        "data/candidate_papers.csv",
+        "data/curator_predictions.csv",
+    ]
+    assert on["workflow_run"]["workflows"] == [workflow["name"]]
+
+
+def test_curator_desk_is_only_notified_for_the_default_branch(notify_workflow):
+    condition = notify_workflow["jobs"]["notify"]["if"]
     assert (
         "github.event.workflow_run.head_branch == github.event.repository.default_branch"
         in condition

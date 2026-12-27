@@ -1,17 +1,19 @@
 # Rebuild the curator-desk site (waldronlab/curator-desk) as soon as
-# data/curator_predictions.csv changes on main, so new predictions show up
-# without waiting for that site's daily 04:00 UTC build.
+# data/candidate_papers.csv changes on main, so new papers show up without
+# waiting for that site's daily 04:00 UTC build. The older
+# data/curator_predictions.csv is watched too, as the site may still read it.
 #
 # Needs repo secret CURATOR_DESK_DISPATCH_TOKEN: a fine-grained personal
 # access token for waldronlab/curator-desk with "Actions: Read and write".
-# Without it this job does nothing and the site picks up new predictions at
-# its next daily build.
+# Without it this job does nothing and the site picks up new papers at its
+# next daily build.
 name: Notify curator-desk
 
 on:
   push:
     branches: [main]
     paths:
+      - data/candidate_papers.csv
       - data/curator_predictions.csv
   # The daily update job commits with the built-in token, and those commits
   # don't trigger push workflows, so also run when that job finishes.
@@ -37,7 +39,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           if [ -z "$DISPATCH_TOKEN" ]; then
-            echo "::notice::CURATOR_DESK_DISPATCH_TOKEN not set; curator-desk will show new predictions after its next daily build (04:00 UTC)."
+            echo "::notice::CURATOR_DESK_DISPATCH_TOKEN not set; curator-desk will show new papers after its next daily build (04:00 UTC)."
             exit 0
           fi
           # Pin the rebuild to the current main commit: raw.githubusercontent.com
@@ -46,10 +48,10 @@ jobs:
           url=repos/waldronlab/curator-desk/actions/workflows/quarto-publish.yml/dispatches
           if GH_TOKEN="$DISPATCH_TOKEN" gh api --method POST "$url" \
                -f ref=main -f "inputs[predictions_ref]=$sha"; then
-            echo "Triggered curator-desk rebuild with predictions from $sha"
+            echo "Triggered curator-desk rebuild with data from $sha"
           else
             # curator-desk's workflow doesn't accept predictions_ref yet (older
-            # version), so trigger it plain; it then reads predictions from main.
+            # version), so trigger it plain; it then reads the data from main.
             echo "::warning::Rebuild with predictions_ref failed; retrying without it."
             GH_TOKEN="$DISPATCH_TOKEN" gh api --method POST "$url" -f ref=main
             echo "Triggered curator-desk rebuild"

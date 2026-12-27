@@ -1,17 +1,19 @@
-# Daily: search PubMed for new likely-curatable papers, analyze them with
-# BioAnalyzer, and commit the curator-desk CSV to data/curator_predictions.csv.
-# data/curator_analyzed_pmids.json records analyzed PMIDs so each run only
-# pays for new papers; new rows are merged into the CSV by PMID.
+# Daily: search PubMed for new papers likely to be curatable into BugSigDB,
+# screen each one's abstract (one LLM call per paper, no API server), and
+# commit the searchable list to data/candidate_papers.csv.
+# data/candidate_papers_state.json records which papers are done, waiting or
+# failed, and the date of the last search, so each run only pays for new
+# papers; new rows are merged into the CSV by PMID.
 #
 # Needs repo secrets GEMINI_API_KEY and NCBI_API_KEY (and ideally
 # BIOANALYZER_EMAIL for NCBI). Without them the job is skipped.
-# The curator-desk site (waldronlab/curator-desk) reads this CSV from main;
-# notify-curator-desk.yml rebuilds that site after each successful run on main.
+# notify-curator-desk.yml asks the curator-desk site (waldronlab/curator-desk)
+# to rebuild after each successful run on main.
 #
 # Manual runs (Actions > Curator Desk daily update > Run workflow) can pick a
-# branch, cap the number of papers, and turn publishing off (dry run: the
-# files are attached to the run as an artifact instead). Safe first-run steps:
-# docs/DEVELOPER_GUIDE.md, "Testing the daily workflow".
+# branch, the number of days to search, a cap on papers, and turn publishing
+# off (dry run: the files are attached to the run as an artifact instead).
+# Safe first-run steps: docs/DEVELOPER_GUIDE.md, "Testing the daily workflow".
 name: Curator Desk daily update
 
 on:
@@ -20,14 +22,14 @@ on:
     - cron: "0 3 * * *"
   workflow_dispatch:
     inputs:
-      max_results:
-        description: PubMed search results to consider (1-500)
-        required: false
-        default: "50"
-      max_pmids:
-        description: Analyse at most this many papers this run (0 = no limit)
+      lookback_days:
+        description: Days of PubMed to search (1-90; 0 = since the last search)
         required: false
         default: "0"
+      max_pmids:
+        description: Screen at most this many papers this run (1-2000)
+        required: false
+        default: "500"
       publish:
         description: Commit the CSV and state to the selected branch (off = dry run)
         type: boolean
@@ -67,16 +69,16 @@ jobs:
     needs: check-secrets
     if: ${{ needs.check-secrets.outputs.configured == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
     permissions:
       contents: write
     # Secrets are given only to the steps that use them (below), not to the
     # whole job: `pip install` runs third-party build code.
     env:
-      BIOANALYZER_API_URL: http://127.0.0.1:8000/api/v1
-      # Scheduled runs: 50 results, no paper cap, publish.
-      MAX_RESULTS: ${{ github.event.inputs.max_results || '50' }}
-      MAX_PMIDS: ${{ github.event.inputs.max_pmids || '0' }}
+      # Scheduled runs: everything since the last search, up to 500 papers
+      # screened (the rest wait for the next run), publish.
+      LOOKBACK_DAYS: ${{ github.event.inputs.lookback_days || '0' }}
+      MAX_PMIDS: ${{ github.event.inputs.max_pmids || '500' }}
       PUBLISH: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
 
     steps:
@@ -84,19 +86,22 @@ jobs:
       # (the query matches ~60,000 papers) must not start a huge run.
       - name: Check inputs
         run: |
-          for v in "$MAX_RESULTS" "$MAX_PMIDS"; do
-            [[ "$v" =~ ^[0-9]+$ ]] || { echo "::error::Not a whole number: '$v'"; exit 1; }
+          for v in "$LOOKBACK_DAYS" "$MAX_PMIDS"; do
+            [[ "$v" =~ ^(0|[1-9][0-9]{0,3})$ ]] || { echo "::error::Not a whole number from 0 to 9999: '$v'"; exit 1; }
           done
-          if (( MAX_RESULTS < 1 || MAX_RESULTS > 500 )); then
-            echo "::error::max_results must be between 1 and 500 (got $MAX_RESULTS)"; exit 1
+          if (( LOOKBACK_DAYS > 90 )); then
+            echo "::error::lookback_days must be between 0 and 90 (got $LOOKBACK_DAYS)"; exit 1
           fi
-          echo "max_results=$MAX_RESULTS max_pmids=$MAX_PMIDS publish=$PUBLISH ref=$GITHUB_REF_NAME"
+          if (( MAX_PMIDS < 1 || MAX_PMIDS > 2000 )); then
+            echo "::error::max_pmids must be between 1 and 2000 (got $MAX_PMIDS)"; exit 1
+          fi
+          echo "lookback_days=$LOOKBACK_DAYS max_pmids=$MAX_PMIDS publish=$PUBLISH ref=$GITHUB_REF_NAME"
 
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           # Don't leave the write-access token in .git/config for every later
-          # step (dependency installs, the API, the pipeline); only the
+          # step (dependency installs, the pipeline); only the
           # commit step below uses it.
           persist-credentials: false
 
@@ -113,54 +118,37 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt -c requirements.lock.txt
 
-      # Run the API straight on the runner (same as CI's test job). The Docker
-      # Compose setup needs a .env file CI doesn't have, and would install
-      # everything a second time inside the image.
-      - name: Start BioAnalyzer API
+      - name: Run candidate pipeline
+        id: pipeline
+        # Below the job's 90 minutes, so a run that hangs still reaches the
+        # commit step and keeps its state (pending/failed PMIDs).
+        timeout-minutes: 60
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           NCBI_API_KEY: ${{ secrets.NCBI_API_KEY }}
           EMAIL: ${{ secrets.BIOANALYZER_EMAIL }}
+        # --max-runtime-minutes stops screening well before the 60-minute
+        # kill, so a slow day still writes and publishes what it did; the
+        # rest stay pending for tomorrow.
         run: |
-          nohup python scripts/main.py --host 127.0.0.1 --port 8000 > api.log 2>&1 &
-          timeout 300 bash -c 'until curl -sf http://127.0.0.1:8000/health > /dev/null; do sleep 3; done'
-
-      - name: Run curator pipeline
-        id: pipeline
-        # Below the job's 120 minutes, so a run that hangs still reaches the
-        # commit step and keeps its state (pending/failed PMIDs).
-        timeout-minutes: 100
-        env:
-          # The PubMed search runs in the pipeline itself.
-          NCBI_API_KEY: ${{ secrets.NCBI_API_KEY }}
-          EMAIL: ${{ secrets.BIOANALYZER_EMAIL }}
-        # --max-runtime-minutes stops starting papers well before the 100-
-        # minute kill, so a slow day still writes and publishes what it did;
-        # the rest stay pending for tomorrow.
-        run: |
-          python scripts/curator_daily_pipeline.py \
-            --max-results "$MAX_RESULTS" \
+          python scripts/candidate_daily_pipeline.py \
+            --lookback-days "$LOOKBACK_DAYS" \
             --max-pmids-per-run "$MAX_PMIDS" \
-            --max-runtime-minutes 85 \
-            -o data/curator_predictions.csv \
-            --state-file data/curator_analyzed_pmids.json
+            --max-runtime-minutes 45 \
+            -o data/candidate_papers.csv \
+            --state-file data/candidate_papers_state.json
 
       # The run's output files, for inspecting dry runs and failed runs.
-      # (Not api.log: Actions masks secrets in logs, not in artifacts.)
       - name: Keep output files
         if: ${{ !cancelled() && steps.pipeline.outcome != 'skipped' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: curator-output-${{ github.run_id }}
+          name: candidate-papers-${{ github.run_id }}
           path: |
-            data/curator_predictions.csv
-            data/curator_analyzed_pmids.json
+            data/candidate_papers.csv
+            data/candidate_papers_state.json
           if-no-files-found: ignore
           retention-days: 14
-
-      - name: Show API log
-        if: failure()
-        run: tail -n 200 api.log || true
 
       # Also after a failed or timed-out pipeline step, but then it commits
       # only the state file (which PMIDs failed or are pending, so the next
@@ -169,7 +157,7 @@ jobs:
       # change it. (A cancelled run or a job-level timeout skips this step;
       # the next run starts from the last committed state.) Pushes go to the
       # branch the run was started on, never anywhere else.
-      - name: Commit predictions
+      - name: Commit candidate papers
         if: ${{ !cancelled() && steps.pipeline.outcome != 'skipped' }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -187,22 +175,22 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           if [ "$PIPELINE_OUTCOME" = "success" ]; then
-            files="data/curator_predictions.csv data/curator_analyzed_pmids.json"
-            message="chore: daily curator predictions update"
+            files="data/candidate_papers.csv data/candidate_papers_state.json"
+            message="chore: daily candidate papers update"
           else
-            if [ -n "$(git status --porcelain -- data/curator_predictions.csv)" ]; then
+            if [ -n "$(git status --porcelain -- data/candidate_papers.csv)" ]; then
               # It died after writing the CSV: the state may not match it.
               echo "::warning::Pipeline step ended '$PIPELINE_OUTCOME' after writing the CSV; nothing committed."
               exit 0
             fi
-            files="data/curator_analyzed_pmids.json"
-            message="chore: record curator pipeline state after a failed run"
+            files="data/candidate_papers_state.json"
+            message="chore: record candidate pipeline state after a failed run"
           fi
           for f in $files; do
             if [ -f "$f" ]; then git add "$f"; fi
           done
           if git diff --staged --quiet; then
-            echo "No new predictions."
+            echo "No changes."
             exit 0
           fi
           git commit -m "$message"

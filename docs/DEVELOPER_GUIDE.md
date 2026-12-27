@@ -221,34 +221,60 @@ Workflow safety properties (pinned by `tests/test_deployment_config.py`):
 
 ### Testing the daily workflow
 
+The workflow runs `scripts/candidate_daily_pipeline.py`. It searches PubMed,
+screens each new paper's abstract with one LLM call, and merges the results
+into `data/candidate_papers.csv`. It needs no API server. Its state is in
+`data/candidate_papers_state.json`: the keys described above, plus
+`searched_through`. `scripts/curator_daily_pipeline.py` is now a manual tool.
+
+How the search avoids missing papers:
+
+- Each run searches for papers added to PubMed, or given MeSH terms, since
+  the last completed search (`searched_through`) minus 7 days. The first run
+  looks back 14 days. If the job is off for a month, the next run covers it.
+- MeSH dates count because the query also matches MeSH terms, which PubMed
+  often adds weeks after the paper.
+- There is no limit on search results. Every hit is saved in `pending_pmids`
+  before the date moves forward. `max_pmids` (500) limits only how many are
+  screened in one run; the rest go first in the next run.
+- In late 2026 the query gained about 35 papers a day, and 74 on the busiest
+  day checked, so a normal day is far below the limit.
+- Not covered: an older paper that starts to match for another reason, such
+  as an abstract added later. To add papers by hand, run the script with
+  `--pmids-file`.
+
+Failed or unfetched papers get no row and are retried, with the limits
+described above. "In BugSigDB" is refreshed for all rows on every run. If the
+BugSigDB export can't be loaded, existing values stay and new rows are blank.
+A CSV or state file that is damaged or has the wrong header stops the run;
+restore it from git.
+
 The job needs repository secrets `GEMINI_API_KEY` and `NCBI_API_KEY`
 (optionally `BIOANALYZER_EMAIL`). Until they exist, every run skips it.
-Then, with this workflow on a branch (it must also exist on the default
-branch for **Run workflow** to be offered; `main` has the older copy, which
-is enough, since the run uses the branch's version):
+To test it from a branch:
 
-1. Create a test branch from this branch: `git switch -c curator-workflow-test`,
-   then `git push -u origin curator-workflow-test`.
+1. Create a test branch from this branch: `git switch -c candidate-workflow-test`,
+   then `git push -u origin candidate-workflow-test`.
 2. **Dry run.** Actions → *Curator Desk daily update* → *Run workflow*.
-   Pick the test branch, `max_results` 5, `max_pmids` 2, and untick
+   Pick the test branch, `lookback_days` 2, `max_pmids` 2, and untick
    **publish**. Or: `gh workflow run curator-daily-update.yml --ref
-   curator-workflow-test -f max_results=5 -f max_pmids=2 -f publish=false`.
-   Check that it succeeds, the log shows 2 papers analysed, and the
-   `curator-output-<run id>` artifact holds a CSV with 2 rows and a state
-   file. Nothing is pushed.
+   candidate-workflow-test -f lookback_days=2 -f max_pmids=2 -f publish=false`.
+   Check that it succeeds, the log shows 2 papers screened, and the
+   `candidate-papers-<run id>` artifact holds a CSV with 2 rows and a state
+   file with the rest in `pending_pmids`. Nothing is pushed.
 3. **Publishing run on the test branch.** The same with **publish** ticked.
-   The bot's commit lands on `curator-workflow-test`, never on `main`.
-   Check the commit's two files. (While the old `notify-curator-desk.yml` is
-   on `main`, a successful run on any branch triggers a curator-desk
-   rebuild. It rebuilds from `main`, so nothing it publishes changes.)
-4. **Failure path (optional).** On the test branch only, change the
-   pipeline step's `run:` to end with `exit 1`, push, and run with
-   **publish** ticked. The commit step should commit only
-   `data/curator_analyzed_pmids.json`, with the "after a failed run"
-   message, and leave the CSV alone. (Don't break the repository secrets to
-   force a failure: they are shared with the 03:00 UTC scheduled run.)
-5. Delete the test branch. The first scheduled run on `main` then analyses
-   up to 50 papers. There is no backlog: no state file exists on `main` yet.
+   The bot's commit lands on `candidate-workflow-test`, never on `main`.
+   Check the commit's two files.
+4. **Failure path (optional).** On the test branch only, replace
+   `${{ secrets.GEMINI_API_KEY }}` in the pipeline step with a made-up key,
+   push, and run with **publish** ticked. No paper can be screened, so the
+   step fails. The commit step should commit only
+   `data/candidate_papers_state.json`, with the "after a failed run" message,
+   and leave the CSV alone. (Don't break the repository secrets to force a
+   failure: they are shared with the 03:00 UTC scheduled run.)
+5. Delete the test branch. The first scheduled run on `main` then looks back
+   14 days, which is about 400 papers and LLM calls. Anything over the limit
+   waits for the next run.
 
 Not testable locally, so confirmed only by such a run:
 
