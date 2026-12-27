@@ -14,13 +14,13 @@
 
 ## System Overview
 
-**BioAnalyzer** is an AI-powered tool for analyzing scientific papers to determine their readiness for BugSigDB curation. It supports two primary workflows:
+**BioAnalyzer** finds PubMed papers that are likely to be curatable into BugSigDB. The main tool is `BioAnalyzer screen` (see [CLI documentation](CLI_DOCUMENTATION.md)). This page describes the optional per-paper analysis, which supports two workflows:
 
 1. **PMID-based Analysis** (Original) - User enters PMID, LLM automatically extracts all required fields
 2. **URL-based Analysis** (Enhanced) - User enters study URL, system scrapes, processes images, and extracts data
 
 ### Core Capabilities
-- ✅ Automated extraction of 6 essential BugSigDB fields
+- ✅ Automated extraction of 5 BugSigDB fields
 - ✅ **Multi-Provider LLM Support** via LiteLLM (OpenAI, Anthropic, Gemini, Ollama, Llamafile)
 - ✅ **Advanced RAG** with contextual summarization and chunk re-ranking
 - ✅ **Versioned API** (v1 for backward compatibility, v2 with RAG features)
@@ -164,7 +164,7 @@ sequenceDiagram
     NCBI-->>Retriever: Title, Abstract, Full Text
     Retriever-->>API: Paper content
     
-    API->>UnifiedQA: Analyze for 6 fields
+    API->>UnifiedQA: Analyze for 5 fields
     UnifiedQA->>LLM: Extract Host Species
     LLM-->>UnifiedQA: Result
     UnifiedQA->>LLM: Extract Body Site
@@ -349,7 +349,7 @@ curl -X POST http://localhost:8000/api/v1/analyze-url \
   - Keyword-based re-ranking (fast, no LLM)
   - LLM-based re-ranking (accurate)
   - Hybrid (combines both)
-- **Use Case:** v2 API endpoints for improved field extraction accuracy
+- **Use Case:** v2 API endpoints for field extraction from chunked full text
 
 #### AgentOrchestrator
 - **Purpose:** Orchestrate complex extraction workflows
@@ -407,7 +407,7 @@ Extract: Title, Abstract, Full Text
     ↓
 Text Preparation (title + abstract + full text)
     ↓
-For each of 6 fields:
+For each of 5 fields:
     ↓
 UnifiedQA → LLMProviderManager → LLM (Gemini/OpenAI/Anthropic/Ollama)
     ↓
@@ -451,7 +451,7 @@ Text Preparation + Chunking (if full text > 1000 chars)
     ├── ChunkingService → Create chunks (3000 chars, 100 overlap)
     └── Prepare analysis text
     ↓
-For each of 6 fields:
+For each of 5 fields:
     ↓
 AdvancedRAGService:
     ├── ChunkReRanker → Rank chunks by relevance

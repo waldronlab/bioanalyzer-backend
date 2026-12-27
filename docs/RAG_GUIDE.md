@@ -8,7 +8,7 @@ BioAnalyzer's RAG system enhances paper analysis with:
 
 - Contextual summarization: Query-aware summaries of relevant text chunks
 - Chunk re-ranking: Prioritizes the most relevant chunks for each field extraction
-- Improved accuracy: Better field extraction through better context understanding
+- More context for field extraction when full text is on (any accuracy gain has not been measured)
 - Performance optimization: Caching and efficient processing
 
 RAG features are available in the v2 API endpoints. The v1 API provides simple analysis for backward compatibility.
@@ -24,7 +24,7 @@ RAG combines information retrieval with language model generation:
 
 Benefits:
 - Better context through query-aware summaries
-- Improved accuracy by using the most relevant information
+- Puts the most relevant passages first
 - Handles long papers efficiently
 - Field-specific context for each extraction
 
@@ -58,7 +58,7 @@ Benefits:
 4. Field Extraction
    ↓
    UnifiedQA → LLM with contextual context
-   └── Extract field value with improved accuracy
+   └── Extract field value
 ```
 
 ### Component Details
@@ -791,7 +791,7 @@ docker compose logs -f | grep -i rag
 ## See Also
 
 - [Settings Documentation](SETTINGS.md) - Comprehensive settings system
-- [Architecture Guide](ARCHITECTURE.md) - System architecture
+- [Architecture Flow](ARCHITECTURE_FLOW.md) - System architecture
 - [API Documentation](http://localhost:8000/docs) - Interactive API docs
 - [Quick Start Guide](QUICKSTART.md) - Getting started
 

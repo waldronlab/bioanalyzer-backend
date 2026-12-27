@@ -487,7 +487,7 @@ rag_enabled = settings.rag.enabled
 
 ## See Also
 
-- [Architecture Documentation](ARCHITECTURE.md)
+- [Architecture Flow](ARCHITECTURE_FLOW.md)
 - [Production Deployment](PRODUCTION_DEPLOYMENT.md)
 - [Quick Start Guide](QUICKSTART.md)
 
