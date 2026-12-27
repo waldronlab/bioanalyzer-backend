@@ -111,7 +111,7 @@ if command -v xdg-desktop-menu &> /dev/null; then
 Version=1.0
 Type=Application
 Name=BioAnalyzer CLI
-Comment=Curatable Signatures Analysis Tool
+Comment=Finds PubMed papers likely to be curatable into BugSigDB
 Exec=$INSTALL_DIR/BioAnalyzer fields
 Icon=applications-science
 Terminal=true

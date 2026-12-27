@@ -40,7 +40,7 @@ setup(
     version="1.0.0",
     author="Ouma Ronald",
     author_email="ronald2ouma2@gmail.com",
-    description="A specialized AI-powered tool for analyzing scientific papers for BugSigDB curation readiness",
+    description="Finds PubMed papers likely to be curatable into BugSigDB",
     long_description=long_description,
     long_description_content_type="text/markdown",
     url="https://github.com/waldronlab/bioanalyzer-backend",

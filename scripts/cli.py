@@ -1134,7 +1134,7 @@ class BioAnalyzerCLI:
     # ------------------------------------------------------------------
 
     def show_fields_info(self) -> None:
-        print("\n🧬 BioAnalyzer - BugSigDB Essential Fields\n" + "=" * 42)
+        print("\n🧬 BioAnalyzer - Fields Extracted by `analyze`\n" + "=" * 42)
         descriptions = {
             "host_species": "Host organism (e.g. Human, Mouse, Rat)",
             "body_site": "Sample location (e.g. Gut, Oral, Skin)",
@@ -1234,40 +1234,43 @@ class BioAnalyzerCLI:
 
     def print_banner(self) -> None:
         print("\n🧬 ============================================= 🧬")
-        print("   BioAnalyzer - Curatable Signature Analysis Tool")
+        print("   BioAnalyzer - Find Papers to Curate into BugSigDB")
         print("🧬 ============================================= 🧬\n")
 
     def print_help(self) -> None:
         self.print_banner()
         print(
-            """📋 COMMANDS
-  build / start / stop / restart / status
+            """📋 FIND PAPERS
+  screen (--query Q | --pmids-file F) [--sample N] [--seed S] [--max N]
+         [--concurrency N] [-o CSV] [--jsonl FILE]
   run table [--port N]
   search [--preset discovery|broad|precision] [-n N] [-o FILE] [--query Q]
   curate <women|masld|colorectal> [-n N] [--format txt|json|csv] [-o FILE]
+
+⚙️  SETUP
+  build / start / stop / restart / status
+  settings view|save|load|preset|migrate
+
+🔎 OPTIONAL: SINGLE PAPERS
   analyze <pmid|pmids>  [--file F] [--format table|json|csv|detailed_csv|xml] [-o FILE]
   analyze-url <url>     [--file F] [--format table|json] [-o FILE]
-  screen (--query Q | --pmids-file F) [--sample N] [--seed S] [--max N]
-         [--concurrency N] [-o CSV] [--jsonl FILE]
   retrieve <pmid|pmids> [--file F] [--format table|json|csv] [-o FILE] [--save]
   qa [question]         [--interactive]
   fields
-  settings view|save|load|preset|migrate
 
-  --format csv is the curator-facing CSV matching curator_table_r/
-  curator_table exactly (curator_desk_csv is an accepted alias for the same
-  thing). --format detailed_csv is a separate, older format with a full
-  PRESENT/PARTIALLY_PRESENT/ABSENT status per field, for validation tooling
-  only (see scripts/eval/confusion_matrix_analysis.py) - not what you want
-  for the curator table.
+  analyze --format csv writes one row per paper with the five extracted
+  fields (curator_desk_csv is an alias). --format detailed_csv is an older
+  format with a PRESENT/PARTIALLY_PRESENT/ABSENT status per field, for
+  scripts/eval/confusion_matrix_analysis.py. For a list of candidate papers,
+  use screen.
 
 📖 Examples
+  BioAnalyzer screen --query "microbiome" --sample 300 -o s.csv --jsonl s.jsonl
   BioAnalyzer search --preset discovery -n 50 -o pmids.txt
   BioAnalyzer analyze --file pmids.txt --format csv -o predictions.csv
   BioAnalyzer analyze 12345678
   BioAnalyzer analyze --file PMID.xls --format csv -o results.csv
   BioAnalyzer analyze-url https://example.com/study
-  BioAnalyzer screen --query "microbiome" --sample 300 -o s.csv --jsonl s.jsonl
   BioAnalyzer retrieve 12345678,87654321 --save
   BioAnalyzer qa "What is 16S sequencing?"
   BioAnalyzer settings preset balanced --save
@@ -1284,7 +1287,7 @@ class BioAnalyzerCLI:
 
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        description="BioAnalyzer CLI",
+        description="Find PubMed papers likely to be curatable into BugSigDB.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     sub = p.add_subparsers(dest="command")
@@ -1332,7 +1335,7 @@ def _build_parser() -> argparse.ArgumentParser:
     an.add_argument("--verbose", "-v", action="store_true")
     sc = sub.add_parser(
         "screen",
-        help="Fast abstract screening: one LLM call per PubMed abstract",
+        help="Find likely curatable papers: one LLM call per PubMed abstract",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
             "Screen PubMed records from their abstracts alone: a likely-signature "

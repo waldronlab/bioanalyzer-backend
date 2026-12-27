@@ -1,13 +1,13 @@
 """
-BugSigDB Analyzer Application Package
-====================================
+BioAnalyzer Application Package
+===============================
 
-This package contains the main application logic for the BugSigDB Analyzer.
+Finds PubMed papers that are likely to be curatable into BugSigDB.
 """
 
 __version__ = "1.0.0"
 __author__ = "WaldronLab"
-__description__ = "A comprehensive tool for identifying curatable microbiome signatures"
+__description__ = "Finds PubMed papers likely to be curatable into BugSigDB"
 
 from .utils.config import *
 

@@ -36,7 +36,13 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="BioAnalyzer Package API",
-    description="API for analyzing scientific papers and extracting BugSigDB curation fields.",
+    description=(
+        "BioAnalyzer finds PubMed papers likely to be curatable into BugSigDB. "
+        "The main tool is the `BioAnalyzer screen` command, which does not use "
+        "this API. The API gives optional per-paper detail: host species, body "
+        "site, condition, sequencing type and sample size. It is not a curation "
+        "tool."
+    ),
     version="1.0.0",
     lifespan=lifespan,
     # No-op unless BIOANALYZER_API_KEYS is set; see app/api/security.py.
@@ -52,7 +58,7 @@ app = FastAPI(
     openapi_tags=[
         {
             "name": "BugSigDB Analysis",
-            "description": "Core endpoints for analyzing papers for the essential BugSigDB curation fields.",
+            "description": "Optional per-paper analysis: five BugSigDB fields for one or more PMIDs.",
         },
         {
             "name": "System",
@@ -111,7 +117,7 @@ async def root() -> Dict[str, str]:
     return {
         "message": "BioAnalyzer Package API",
         "version": "1.0.0",
-        "description": "AI-powered Curatable Signature analysis API",
+        "description": "Optional per-paper analysis of candidate papers for BugSigDB",
         "documentation": "/docs",
         "health_check": "/health",
         "metrics": "/metrics",

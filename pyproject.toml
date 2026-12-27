@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "bioanalyzer-package"
 version = "1.0.0"
-description = "A specialized AI-powered tool for analyzing scientific papers for BugSigDB curation readiness"
+description = "Finds PubMed papers likely to be curatable into BugSigDB"
 readme = "README.md"
 requires-python = ">=3.8"
 license = {text = "MIT"}

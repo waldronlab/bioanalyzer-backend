@@ -96,7 +96,7 @@ def render_results(
 def _render_table(results: List[Dict[str, Any]]) -> str:
     lines = [
         "\n" + "=" * 80,
-        "🧬 BIOANALYZER - CURATABLE SIGNATURE ANALYSIS RESULTS",
+        "🧬 BIOANALYZER - PER-PAPER ANALYSIS RESULTS",
         "=" * 80,
     ]
     for r in results:

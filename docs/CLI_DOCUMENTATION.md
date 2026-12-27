@@ -1,5 +1,10 @@
 # BioAnalyzer CLI Reference
 
+BioAnalyzer finds papers that are likely to be curatable into BugSigDB, from
+PubMed data. The main command is [`screen`](#bioanalyzer-screen). Per-paper
+analysis (`analyze`, `analyze-url`, `qa`) is optional and outside that main
+purpose.
+
 The CLI (`scripts/cli.py`, wrapped by the `BioAnalyzer` global command and the
 backward-compatible `cli.py` shim at the repo root) is a thin client: the
 lifecycle commands (`build`/`start`/`stop`/`restart`/`status`/`run table`)
@@ -25,9 +30,13 @@ This reference is generated from the actual `argparse` definitions in
 ## Quick Start
 
 ```bash
-BioAnalyzer build && BioAnalyzer start   # build the image, start the API
+BioAnalyzer build                        # build the image (once)
+BioAnalyzer screen --query "meconium AND microbiome" --max 50 -o screen.csv
+
+# Optional: analyze one paper through the API
+BioAnalyzer start                        # start the API
 BioAnalyzer status                       # confirm it's healthy
-BioAnalyzer analyze 25444008             # analyze one paper
+BioAnalyzer analyze 25444008
 BioAnalyzer stop                         # tear down when done
 ```
 
@@ -35,20 +44,20 @@ BioAnalyzer stop                         # tear down when done
 
 | Command | Purpose |
 |---|---|
+| [`screen`](#bioanalyzer-screen) | **Main command.** Find likely curatable papers in PubMed (one LLM call per record) |
 | [`build`](#bioanalyzer-build) | Build the Docker image |
 | [`start`](#bioanalyzer-start) | Start the API (and build first if needed) |
 | [`stop`](#bioanalyzer-stop) | Stop and remove containers |
 | [`restart`](#bioanalyzer-restart) | `stop` then `start` |
 | [`status`](#bioanalyzer-status) | Docker/image/container/API health snapshot |
-| [`run table`](#bioanalyzer-run-table) | Launch the Streamlit curator table |
-| [`fields`](#bioanalyzer-fields) | Print the 5 BugSigDB fields this tool extracts |
+| [`run table`](#bioanalyzer-run-table) | Browse the paper list in a Streamlit table |
+| [`fields`](#bioanalyzer-fields) | Print the 5 BugSigDB fields `analyze` extracts |
 | [`search`](#bioanalyzer-search) | PubMed discovery search (query presets) |
 | [`curate`](#bioanalyzer-curate-topic) | PubMed search for a named bulk-retrieval topic |
-| [`analyze`](#bioanalyzer-analyze) | Extract the 5 fields for one or more PMIDs |
-| [`analyze-url`](#bioanalyzer-analyze-url) | Full study-analysis pipeline for an arbitrary URL |
-| [`screen`](#bioanalyzer-screen) | Fast abstract screening of PubMed records (one LLM call each) |
-| [`retrieve`](#bioanalyzer-retrieve) | Fetch raw PubMed/PMC metadata + full text, no LLM |
-| [`qa`](#bioanalyzer-qa) | Ask the RAG-backed Q&A endpoint a free-text question |
+| [`analyze`](#bioanalyzer-analyze) | Optional: extract the 5 fields for one or more PMIDs |
+| [`analyze-url`](#bioanalyzer-analyze-url) | Optional: study-analysis pipeline for an arbitrary URL |
+| [`retrieve`](#bioanalyzer-retrieve) | Optional: fetch raw PubMed/PMC metadata + full text, no LLM |
+| [`qa`](#bioanalyzer-qa) | Optional: ask the RAG-backed Q&A endpoint a free-text question |
 | [`settings`](#bioanalyzer-settings) | View/save/load/preset/migrate app settings |
 | [`help`](#bioanalyzer-help) | Print the built-in command summary |
 
@@ -117,7 +126,9 @@ API Health:      ✅ Healthy
 
 ### `BioAnalyzer run table`
 
-Launches the Streamlit curator-review table (`curator_table/app.py`) inside
+Launches the Streamlit paper list (`curator_table/app.py`): ranked papers with
+search and filters, where the only input is a verdict on the whole paper and a
+comment. It runs inside
 the Docker image, bind-mounting the repo and forwarding your env vars
 (via `.env` and/or `os.environ`). Requires the image to already be built.
 
@@ -128,12 +139,12 @@ BioAnalyzer run table --port 8888     # custom port
 
 ### `BioAnalyzer fields`
 
-Prints the 5 BugSigDB fields this tool extracts and the 3 status values.
+Prints the 5 BugSigDB fields `analyze` extracts and the 3 status values.
 
 ```bash
 $ BioAnalyzer fields
 
-🧬 BioAnalyzer - BugSigDB Essential Fields
+🧬 BioAnalyzer - Fields Extracted by `analyze`
 ==========================================
   🔹 Host Species: Host organism (e.g. Human, Mouse, Rat)
   🔹 Body Site: Sample location (e.g. Gut, Oral, Skin)
@@ -208,7 +219,7 @@ BioAnalyzer curate colorectal -n 500 --format json -o crc_pmids.json
 
 ### `BioAnalyzer analyze`
 
-The core command: extracts the 5 BugSigDB fields (Host Species, Body Site,
+Optional per-paper analysis: extracts the 5 BugSigDB fields (Host Species, Body Site,
 Condition, Sequencing Type, Sample Size) for one or more PMIDs via
 `GET /api/v1/analyze/{pmid}`. **Requires the API to be running.**
 
@@ -232,7 +243,7 @@ $ BioAnalyzer analyze 25444008
 ✅ Done
 
 ================================================================================
-🧬 BIOANALYZER - CURATABLE SIGNATURE ANALYSIS RESULTS
+🧬 BIOANALYZER - PER-PAPER ANALYSIS RESULTS
 ================================================================================
 📄 PMID: 25444008
 ...
@@ -246,7 +257,7 @@ BioAnalyzer analyze 22339879 25444008 25599982
 # Same thing, comma-separated (also accepted)
 BioAnalyzer analyze 22339879,25444008,25599982
 
-# From a file, curator-desk CSV output (the format curator_table/curator_table_r expect)
+# From a file, CSV output
 BioAnalyzer analyze --file pmids.txt --format csv -o predictions.csv
 
 # Force recompute, bypassing the 24h SQLite cache
@@ -265,8 +276,8 @@ BioAnalyzer analyze 25444008 --format xml
 |---|---|---|
 | `table` (default) | Human-readable, one block per PMID | Reading in a terminal |
 | `json` | Full result payload per PMID | Piping into other tools |
-| `csv` / `curator_desk_csv` | Fixed curator-desk schema — value + Ontology ID + Ontology Candidates for Host Species/Body Site/Condition, plus Sample Size, Sequencing Type, Differential Abundance, In bsgdb, and a Mapping Tier per ontology field | Handing predictions to `curator_table`/`curator_table_r` — these two names produce byte-identical output |
-| `detailed_csv` | Older, separate schema: value **and** status per field, no ontology columns | Internal validation only, e.g. `scripts/eval/confusion_matrix_analysis.py` — not what the curator table reads |
+| `csv` / `curator_desk_csv` | Fixed curator-desk schema — value + Ontology ID + Ontology Candidates for Host Species/Body Site/Condition, plus Sample Size, Sequencing Type, Differential Abundance, In bsgdb, and a Mapping Tier per ontology field | One row per paper with the 5 fields; these two names produce byte-identical output. Not the format of the paper list, which `screen` writes |
+| `detailed_csv` | Older, separate schema: value **and** status per field, no ontology columns | Internal validation, e.g. `scripts/eval/confusion_matrix_analysis.py` — not what the curator table reads |
 | `xml` | `<BioAnalyzerResults>` with status/value/confidence (+ ontology ID/tier for the 3 ontology fields) per field | Interop with XML-based tooling |
 
 **Re-running against an existing `--format csv`/`curator_desk_csv` file is
@@ -297,7 +308,7 @@ on stderr.
 
 ### `BioAnalyzer analyze-url`
 
-Runs the separate URL-based study-analysis pipeline
+Optional. Runs the separate URL-based study-analysis pipeline
 (`POST /api/v1/analyze-url` → scrape → describe images → chunk/vectorize →
 Paper-QA extraction) for an arbitrary paper URL instead of a PMID. This is a
 background job on the server side — the CLI submits it, then polls
@@ -540,7 +551,7 @@ BioAnalyzer            # same as `help` with no arguments
 
 | Variable | Purpose |
 |---|---|
-| `NCBI_API_KEY`, `EMAIL` | Required for PubMed/PMC access (search, curate, retrieve, analyze) |
+| `NCBI_API_KEY`, `EMAIL` | For PubMed/PMC access (screen, search, curate, retrieve, analyze) |
 | `GEMINI_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `OLLAMA_BASE_URL` | One LLM credential; provider auto-detects, override with `LLM_PROVIDER` |
 | `BIOANALYZER_API_URL` | API the CLI talks to for `analyze`/`analyze-url`/`qa` and its health checks (default `http://localhost:8000/api/v1`). Either the root URL (`http://host:8000`) or the `/api/v1` base is accepted; a root URL gets `/api/v1` appended. Point this at a remote/staging API instead of localhost |
 | `BIOANALYZER_API_KEY` | Sent as the `X-API-Key` header. Needed only when the server sets `BIOANALYZER_API_KEYS` |
@@ -558,8 +569,8 @@ to be in the `docker` group.
 
 **`analyze`/`analyze-url`/`qa` return connection errors** — the API isn't
 up. Run `BioAnalyzer status`; if unhealthy, `BioAnalyzer start` (or
-`restart`). These three commands need the API; `search`, `curate`, and
-`retrieve` don't.
+`restart`). These three commands need the API; `screen`, `search`,
+`curate` and `retrieve` don't.
 
 **`analyze --file foo.xlsx` fails** — reading Excel requires the Docker
 image (`BioAnalyzer build`) since it's parsed with pandas inside a throwaway
