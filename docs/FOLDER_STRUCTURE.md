@@ -1,6 +1,9 @@
 # Folder Structure
 
-A map of the repository for fast orientation. 
+A map of the repository for fast orientation. BioAnalyzer finds papers that are
+likely to be curatable into BugSigDB. The main path is `scripts/cli.py screen` →
+`app/services/fast_screen.py`; the per-paper analysis code is optional and
+outside that purpose.
 
 ```
 BioAnalyzer-Backend/
@@ -8,8 +11,7 @@ BioAnalyzer-Backend/
 │   ├── api/
 │   │   ├── app.py                # FastAPI app factory + global exception handler
 │   │   ├── routers/
-│   │   │   ├── bugsigdb_analysis.py      # v1: /api/v1/analyze/{pmid}
-│   │   │   ├── bugsigdb_analysis_v2.py   # v2: /api/v2/analyze/{pmid} (RAG)
+│   │   │   ├── bugsigdb_analysis_v2.py   # v1: /api/v1/analyze/{pmid}, v2: /api/v2/analyze/{pmid} (RAG)
 │   │   │   ├── study_analysis.py         # /api/v1/analyze-url (3rd pipeline)
 │   │   │   └── system.py                 # health/status/metrics/settings endpoints
 │   │   ├── models/api_models.py  # Pydantic request/response models for the API layer
@@ -17,7 +19,9 @@ BioAnalyzer-Backend/
 │   │   └── utils/                 # router-local helpers (field formatting, constants)
 │   │
 │   ├── services/                  # Business logic - one concern per file
-│   │   ├── bugsigdb_analyzer/     # Core field-extraction package (see below)
+│   │   ├── fast_screen.py         # `screen`: PubMed search, one LLM call per record, CSV/JSONL
+│   │   ├── pubmed_queries.py      # Built-in PubMed queries (`search`, `curate`)
+│   │   ├── bugsigdb_analyzer/     # Field extraction for `analyze` (see below)
 │   │   ├── data_retrieval.py, standalone_pubmed_retriever.py   # PubMed/PMC fetching
 │   │   ├── cache_manager.py       # SQLite analysis-result cache
 │   │   ├── agent_orchestrator.py, web_scraper.py, image_processor.py,
@@ -26,13 +30,15 @@ BioAnalyzer-Backend/
 │   │   │   contextual_summarization.py                          # v2 RAG pipeline
 │   │   └── bugsigdb_check.py      # is_in_bugsigdb() lookup
 │   │
-│   ├── services/bugsigdb_analyzer/   # Field-extraction core (split into a package - see
-│   │   │                              # "Extending the extraction pipeline" in DEVELOPER_GUIDE.md)
+│   ├── services/bugsigdb_analyzer/   # Per-paper field extraction (a package - see
+│   │   │                              # "Extending the field-extraction pipeline" in DEVELOPER_GUIDE.md)
 │   │   ├── __init__.py            # Re-exports; preserves the public import surface
 │   │   ├── singletons.py          # get_unified_qa/get_pubmed_retriever/get_cache_manager
 │   │   ├── constants.py           # FIELD_KEYS, STATUS_COLUMNS, EXTRACTION_PROMPT
 │   │   ├── parsing.py             # PMC XML section parsing, text truncation/budgeting
 │   │   ├── field_extraction.py    # FieldDict builders, JSON/heuristic parsers, postprocessing
+│   │   ├── condition_disambiguation.py   # LLM choice between grounded Condition candidates
+│   │   ├── cache_policy.py        # What is cached, and for how long
 │   │   ├── simple_analysis.py     # analyze_paper_simple (v1)
 │   │   └── rag_analysis.py        # analyze_paper_with_rag (v2), analyze_single_field
 │   │
@@ -45,9 +51,13 @@ BioAnalyzer-Backend/
 │   │   └── extraction_schemas.py  # Pydantic models mirroring the URL-analysis output shape
 │   │
 │   ├── normalization/             # Free-text -> controlled-vocabulary mapping
+│   │   ├── coarse_levels.py       # Body regions and condition categories to filter by
+│   │   ├── region_category.py     # Terms -> those regions/categories
+│   │   ├── grounding/             # Ontology backends and auto/review tiers
+│   │   ├── data/                  # Reviewed region/category maps, Condition vocabulary
 │   │   ├── host_species.py        # -> NCBITaxon
 │   │   ├── body_site.py           # -> UBERON
-│   │   ├── condition.py           # -> EFO
+│   │   ├── condition.py           # -> EFO/MONDO
 │   │   ├── ols.py                 # Shared EBI OLS4 API client (used by body_site/condition)
 │   │   ├── sequencing_type.py      # -> BugSigDB's own controlled vocab
 │   │   ├── sample_size.py         # Numeric/word-to-number parsing
@@ -55,27 +65,28 @@ BioAnalyzer-Backend/
 │   │
 │   ├── core/settings.py           # Pydantic-based structured settings (see SETTINGS.md)
 │   └── utils/                     # Cross-cutting helpers: config.py (flat env-var reads),
-│                                   # credential_masking.py, chunking.py, text_processing.py,
-│                                   # url_safety.py, field_validator.py, performance_logger.py
+│                                   # credential_masking.py, chunking.py, llm_response.py,
+│                                   # ncbi_rate_limiter.py, url_safety.py, performance_logger.py
 │
 ├── scripts/
 │   ├── cli.py                     # BioAnalyzerCLI - argument parsing + dispatch
 │   ├── cli_rendering.py           # Output renderers (table/csv/json/xml/curator_desk_csv)
 │   ├── main.py                    # Entry point for `python -m scripts.main` / installed CLI
 │   ├── curator_daily_pipeline.py, feedback_aggregate.py   # Scheduled/batch ops scripts
-│   ├── eval/                      # Offline evaluation: confusion-matrix + ontology benchmarks
+│   ├── eval/                      # Offline evaluation: screening, search-recall + ontology benchmarks
 │   ├── ops/                       # Log cleanup/dashboard/performance-monitor utilities
 │   └── dev/                       # Local dev-only helper scripts
 │
 ├── tests/                         # pytest suite - one test file per source module, generally
 │                                   # mocking external calls (PubMed, LLM providers); see TESTING.md
 │
-├── curator_table/                 # Streamlit curator-review dashboard (`BioAnalyzer run table`)
-├── curator_table_r/                # Separate git repo (R/Quarto) - the production curator desk;
-│                                   # nested here for local development convenience only
+├── curator_table/                 # Streamlit list of candidate papers (`BioAnalyzer run table`)
+├── curator_table_r/                # Not part of this repo: optional local clone of waldronlab/curator-desk
+│                                   # (R/Quarto), the public web page for the daily list
+├── data/candidate_papers.csv      # Written by the daily job; absent until it has run
 │
-├── docs/                          # All documentation (this file's folder) - see docs/README.md
-├── config/requirements.txt        # The actual pinned dependency list (setup.py reads from here)
+├── docs/                          # All documentation (this file's folder)
+├── requirements.txt, requirements.lock.txt   # Dependencies, and the pinned versions Docker installs
 ├── pyproject.toml, setup.py        # Packaging metadata
 ├── Dockerfile, docker-compose.yml,
 │   docker-compose.prod.yml         # Container build/run definitions
@@ -84,5 +95,5 @@ BioAnalyzer-Backend/
 ├── conftest.py, tests/conftest.py  # Force `app` onto sys.path for both host and Docker test runs
 ├── main.py                        # Direct uvicorn entry point (`python main.py`)
 ├── cli.py                         # Backward-compat shim importing scripts.cli.main
-└── CLAUDE.md, README.md, LICENSE  # Top-level project docs
+└── README.md, CONTRIBUTING.md, LICENSE   # Top-level project docs
 ```

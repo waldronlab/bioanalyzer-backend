@@ -6,16 +6,16 @@ safe to merge quickly, not to slow you down.
 
 ## Before you start
 
+- **Scope check:** does the change help someone find or filter papers worth
+  curating? If it only makes a final curation value more exact, leave it out.
+  See "Scope" in [`docs/DEVELOPER_GUIDE.md`](docs/DEVELOPER_GUIDE.md).
 - For anything beyond a small fix, open an issue or check existing ones
   first - this avoids duplicate work on the extraction pipeline, which
   several scripts/tests/the curator-desk CSV format all depend on having a
   stable shape.
-- Read [`CLAUDE.md`](CLAUDE.md) first. It's the canonical description of
-  what's actually implemented (as opposed to `docs/ARCHITECTURE.md`, which
-  is partly an aspirational roadmap - `CLAUDE.md` says so explicitly).
-  [`docs/DEVELOPER_GUIDE.md`](docs/DEVELOPER_GUIDE.md) and
-  [`docs/FOLDER_STRUCTURE.md`](docs/FOLDER_STRUCTURE.md) cover how to extend
-  it and where things live.
+- Read [`docs/DEVELOPER_GUIDE.md`](docs/DEVELOPER_GUIDE.md) and
+  [`docs/FOLDER_STRUCTURE.md`](docs/FOLDER_STRUCTURE.md) first. They cover
+  how to extend the code and where things live.
 
 ## Setting up
 
@@ -57,8 +57,8 @@ bandit -r app/ -ll
 `.github/workflows/ci.yml` runs on every push/PR to `main`/`develop`
 (skipped for docs-only changes): tests (Python 3.10 and 3.11), Black,
 Flake8, Bandit, a Safety dependency-vulnerability scan, and a Docker
-build-and-smoke-test. All of those block merge except the **type-check
-(mypy) job, which is explicitly non-blocking** - CI runs it for visibility,
+build-and-smoke-test. Safety findings are reported but don't fail the build.
+The **type-check (mypy) job is also non-blocking** - CI runs it for visibility,
 but pre-existing and new mypy findings don't fail the build. Fix mypy
 issues you introduce when it's easy to do so, but don't feel obligated to
 resolve unrelated pre-existing ones in the same PR.

@@ -4,6 +4,30 @@ Practical, task-oriented notes for extending BioAnalyzer-Backend.
 This guide is about *how to add to it* without breaking conventions that
 aren't obvious from reading any single file.
 
+## Scope
+
+BioAnalyzer finds papers that are likely to be curatable into BugSigDB, from
+PubMed data. It is not a curation tool: nobody enters curation values or
+ontology terms in it.
+
+**Inclusion rule:** does a change help someone find or filter papers worth
+curating? If it only makes a final curation value more exact, leave it out.
+
+- **In scope:** `BioAnalyzer screen` (`app/services/fast_screen.py`), its body
+  region and condition category tags (`app/normalization/coarse_levels.py`),
+  the "already in BugSigDB" check, and the paper list built from them.
+- **Optional, outside the main purpose:** per-paper analysis (`analyze`, the
+  v1 and v2 APIs), URL analysis and full text. Keep them working, but check
+  the rule before extending them.
+- **Data:** PubMed only by default. Full text (`USE_FULLTEXT`) is off by
+  default. On two 100-paper BugSigDB test sets, PubMed data alone scored as
+  well as or better than full text on Condition and host species (PR #146).
+- **Favour recall:** a missed paper is lost, while a wrong one can be filtered
+  out. Report recall and false positives together, and name the test set.
+
+The [README](../README.md#related-tools) compares BioAnalyzer with
+metacurator, curator-desk and BugSigDB.
+
 ## Environment
 
 ```bash
@@ -17,6 +41,9 @@ Docker is recommended for day-to-day work because the full dependency set
 already has it. Either path runs the same tests.
 
 ## Extending the field-extraction pipeline
+
+This is the optional per-paper analysis (`analyze`), not `screen`; see
+[Scope](#scope).
 
 The five BugSigDB curation fields (Host Species, Body Site, Condition,
 Sequencing Type, Sample Size) flow through a fixed shape end to
@@ -40,16 +67,16 @@ things to check before you do:
 2. Check whether the term is already covered by a *different* key with
    different casing/pluralization rather than adding a near-duplicate.
 
-**If you're adding a wholly new field** (beyond the six BugSigDB fields):
+**If you're adding a wholly new field** (beyond the five BugSigDB fields):
 expect to touch, in order: the extraction prompt
 (`bugsigdb_analyzer/constants.py`'s `EXTRACTION_PROMPT`), the payload-to-
 field-result mapping (`field_extraction.py`'s
 `_field_results_from_unified_payload`), a new `app/normalization/<field>.py`
 if it needs controlled-vocabulary mapping, the CSV/table column lists in
-`scripts/cli_rendering.py`, and the curator-desk CSV contract
-(`docs/CURATOR_DESK_CSV_FORMAT.md`) - that last one is consumed by
-`curator_table`/`curator_table_r`, so a field rename or column reorder there
-is a cross-repo breaking change, not just a local one.
+`scripts/cli_rendering.py`. The columns of `analyze --format csv` are set in
+its `_render_curator_desk_csv` and pinned by
+`tests/test_curator_desk_csv_format.py`. Other repositories may read that
+file, so a rename or reorder can break more than this one.
 
 ## The `_pkg` self-import pattern (why it exists, when you need it)
 
