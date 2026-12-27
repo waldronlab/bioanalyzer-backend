@@ -1,70 +1,49 @@
-# BioAnalyzer Curator Table
+# BioAnalyzer candidate-paper table
 
-Sortable, searchable online table of BioAnalyzer predictions for **candidate curatable articles** from PubMed, for real-world testing by curators (see [Levi’s suggestion](https://github.com/waldronlab/bioanalyzer-backend/blob/main/docs/CURATOR_TABLE_DESIGN.md)).
+A Streamlit page for finding PubMed papers that are likely worth curating into
+BugSigDB. It shows a ranked list you can search and filter. You can record a
+verdict on a paper; there is nowhere to enter curation values.
 
-A static, zero-cost GitHub Pages version of this table was previously built
-and removed (see git history for `docs/curator-table/`) - the Streamlit app
-below is the current, supported way to run it.
+## Start
 
-## Quick start
+1. Make a list of candidate papers, from the project folder:
 
-**Recommended – use the CLI** (Streamlit is included in the main project):
+   ```bash
+   BioAnalyzer screen --query "meconium AND microbiome" -o data/candidate_papers.csv
+   ```
 
-```bash
-BioAnalyzer run table
-```
+2. Open the table, then go to http://localhost:8501:
 
-Then open http://localhost:8501. Use `--port` to change the port:
+   ```bash
+   BioAnalyzer run table               # --port 8502 to use another port
+   ```
 
-```bash
-BioAnalyzer run table --port 8502
-```
+   Without Docker, run `streamlit run curator_table/app.py` from the project
+   folder.
 
-**Alternative – run Streamlit directly** from the repo root (after `pip install -e .` or in Docker):
+`BioAnalyzer run table` runs in Docker and only sees files inside the project
+folder. For a CSV stored elsewhere, choose **Upload CSV** in the sidebar.
 
-```bash
-streamlit run curator_table/app.py
-```
+## Settings
 
-Or from this directory:
+Environment variables read by the app:
 
-```bash
-pip install -r requirements.txt   # only if not using main project install
-streamlit run app.py
-```
+| Variable | Default | Meaning |
+|---|---|---|
+| `CANDIDATE_PAPERS_CSV` | `data/candidate_papers.csv` | List to open |
+| `FEEDBACK_DIR` | `results` | Folder for `curator_feedback.csv` |
+| `BIOANALYZER_VERSION` | empty | Saved with each verdict |
 
-## Data format
+With `BioAnalyzer run table`, set them in the project's `.env` file; variables
+set only in your shell are not passed to the container.
 
-The app expects a **CSV or Parquet** file (BioAnalyzer's `curator_desk_csv`
-export - see `docs/CURATOR_DESK_CSV_FORMAT.md`) with at least:
+## Files
 
-- **PMID** (required)
-- **Title** (recommended)
-- The 5 value columns:
-  `Host Species`, `Body Site`, `Condition`, `Sample Size`, `Sequencing Type`
-- The 3 ontology ID columns (optional, but needed for the mapping picker):
-  `Host Species Ontology ID`, `Body Site Ontology ID`, `Condition Ontology ID`
-  (plus their `... Ontology Candidates` counterparts, used to populate the
-  mapping picker's suggestions when a mapping isn't auto-applied)
+- `app.py`: the page.
+- `candidate_papers.py`: loading, ranking, filtering and saving, without
+  Streamlit.
+- Tests: `tests/test_curator_table_app.py`.
 
-Optional: `Journal`, `Year`, `Differential Abundance`, `In bsgdb`.
-
-You can use:
-
-- Exports from the BioAnalyzer CLI/API (e.g. `BioAnalyzer analyze --file pmids.txt --format csv -o predictions.csv` - `curator_desk_csv` is an accepted alias for the same format).
-- Any other CSV/Parquet with at least PMID and the value columns above.
-
-## Features
-
-- **Search** by PMID, title, journal, or condition.
-- **Sort** by Year, PMID, or Title.
-- **Filter** by year range, differential abundance, BugSigDB status, or "needs an ontology mapping".
-- **PubMed link** per row (opens in a new tab).
-- **Curator feedback**: correct values, confirm/pick ontology mappings (Host Species/Body Site/Condition), and record a Correct/Incorrect/Uncertain verdict per field and per PMID; feedback is saved to `curator_feedback.csv` in the current working directory and can be downloaded for later analysis.
-
-## Scale and next steps
-
-- **First version:** 1k–5k rows with a single CSV/Parquet file (as above).
-- **Larger runs:** Run a big batch on SuperStudio, export results to CSV/Parquet (or a DB), then point the app at that file (or add a DB backend later).
-
-See **`docs/CURATOR_TABLE_DESIGN.md`** for full design (scale, fields, feedback loop, APIs, and implementation plan).
+See the [user guide](../docs/CURATOR_TABLE_USER_GUIDE.md) for how to use the
+page and the [design notes](../docs/CURATOR_TABLE_DESIGN.md) for the file
+formats.
