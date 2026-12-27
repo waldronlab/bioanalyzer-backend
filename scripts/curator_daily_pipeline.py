@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """
-Curator Desk daily pipeline (spec §4.3, §7.1, long-term vision).
+Per-paper curation-style analysis of a batch of PMIDs. Manual tool only.
 
 PubMed discovery search → BioAnalyzer batch analysis → curator_desk_csv export.
+
+The daily GitHub job no longer runs this: it finds candidate papers with
+scripts/candidate_daily_pipeline.py, which reuses this file's state, retry and
+atomic-write helpers.
 
 Usage:
   python scripts/curator_daily_pipeline.py --max-results 50 -o results/curator_predictions.csv
@@ -199,6 +203,25 @@ def _save_analyzed_pmids(
     _write_state_atomically(state_path, state)
 
 
+def _held_back_pmids(
+    state_path: Path, *, interval_hours: float, cooldown_days: float
+) -> set[str]:
+    """PMIDs not to attempt yet: parked ones in their cooldown, failed ones
+    inside the retry interval, and ones the API rejected as invalid."""
+    failed_at = _load_state_map(state_path, "failed_at")
+    parked = {
+        p
+        for p, since in _load_state_map(state_path, "given_up").items()
+        if _in_give_up_cooldown(since, cooldown_days)
+    }
+    waiting = {
+        p
+        for p in _load_failed_attempts(state_path)
+        if _waiting_for_retry_interval(failed_at.get(p), interval_hours)
+    }
+    return parked | waiting | set(_load_state_map(state_path, "invalid_pmids"))
+
+
 def _retry_candidates(
     state_path: Path,
     *,
@@ -269,29 +292,6 @@ def _search_pmids(preset: str, query: str | None, max_results: int) -> list[str]
     )
     retriever = PubMedRetriever()
     return retriever.search(term, max_results=max_results)
-
-
-def _high_confidence_ready(result: dict, min_mapping_conf: float) -> bool:
-    """Papers ready for near-direct BugSigDB import (long-term zero-effort curation)."""
-    fields = result.get("fields") or {}
-    required = (
-        "host_species",
-        "body_site",
-        "condition",
-        "sequencing_type",
-        "sample_size",
-    )
-    for key in required:
-        field = fields.get(key) or {}
-        if field.get("status") != "PRESENT":
-            return False
-        if key in ("host_species", "body_site", "condition"):
-            try:
-                if float(field.get("mapping_confidence", 0) or 0) < min_mapping_conf:
-                    return False
-            except (TypeError, ValueError):
-                return False
-    return bool(result.get("has_differential_abundance"))
 
 
 def _auth_headers() -> dict[str, str]:
@@ -367,8 +367,7 @@ def _record_outcomes(
 
     Records only PMIDs the API returned a result for. Marking every requested
     PMID meant a transient failure (429, 5xx, timeout) was written to the
-    state file and that paper was skipped on every later run. PMIDs dropped by
-    --high-confidence-only were analysed, so they count. A PMID failing on
+    state file and that paper was skipped on every later run. A PMID failing on
     *max_failed_runs* separate runs is parked in "given_up" (not analyzed) and
     retried after *cooldown_days*; failing again re-parks it. An HTTP 400 is
     the API rejecting the PMID itself, which retrying can't fix: it goes to
@@ -438,7 +437,7 @@ def _record_outcomes(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Curator Desk daily BioAnalyzer pipeline"
+        description="Per-paper curation-style analysis (manual tool)"
     )
     parser.add_argument(
         "--preset", choices=["discovery", "broad", "precision"], default="discovery"
@@ -459,12 +458,6 @@ def main() -> int:
         help="BioAnalyzer API base (default: BIOANALYZER_API_URL or localhost)",
     )
     parser.add_argument("--timeout", type=int, default=180)
-    parser.add_argument(
-        "--high-confidence-only",
-        action="store_true",
-        help="Keep only rows with all 5 fields PRESENT, ontology mapping >= threshold, and DA detected",
-    )
-    parser.add_argument("--min-mapping-confidence", type=float, default=0.9)
     parser.add_argument(
         "--merge",
         action=argparse.BooleanOptionalAction,
@@ -548,28 +541,16 @@ def main() -> int:
 
     state_path = Path(args.state_file)
     analyzed = _load_analyzed_pmids(state_path) if args.skip_analyzed else set()
-    if args.skip_analyzed:
-        # Parked PMIDs wait out their cooldown, failed ones their retry
-        # interval, and PMIDs the API rejected as invalid aren't retried;
-        # --no-skip-analyzed asks for everything to be reprocessed.
-        failed_at = _load_state_map(state_path, "failed_at")
-        held_back = (
-            {
-                p
-                for p, since in _load_state_map(state_path, "given_up").items()
-                if _in_give_up_cooldown(since, args.give_up_cooldown_days)
-            }
-            | {
-                p
-                for p in _load_failed_attempts(state_path)
-                if _waiting_for_retry_interval(
-                    failed_at.get(p), args.retry_interval_hours
-                )
-            }
-            | set(_load_state_map(state_path, "invalid_pmids"))
+    # --no-skip-analyzed asks for everything to be reprocessed.
+    held_back = (
+        _held_back_pmids(
+            state_path,
+            interval_hours=args.retry_interval_hours,
+            cooldown_days=args.give_up_cooldown_days,
         )
-    else:
-        held_back = set()
+        if args.skip_analyzed
+        else set()
+    )
     new_pmids: list[str] = []
     for p in pmids:
         if p not in analyzed and p not in held_back and p not in new_pmids:
@@ -642,7 +623,6 @@ def main() -> int:
         else None
     )
     results = _analyze_pmids(to_process, api_base, args.timeout, failures, deadline)
-    analyzed_results = list(results)
     succeeded = {str(r.get("pmid")) for r in results if r.get("pmid")}
     attempted.extend(p for p in to_process if p in succeeded or p in failures)
     if len(attempted) < len(to_process):
@@ -653,24 +633,8 @@ def main() -> int:
     if not results:
         print("No analysis results.")
         # Still count the failures toward the retry cap; exit 1 as before.
-        record(analyzed_results)
+        record(results)
         return 1
-
-    if args.high_confidence_only:
-        before = len(results)
-        results = [
-            r for r in results if _high_confidence_ready(r, args.min_mapping_confidence)
-        ]
-        print(
-            f"High-confidence filter: {len(results)}/{before} rows "
-            f"(mapping_confidence >= {args.min_mapping_confidence})"
-        )
-        if not results:
-            print("No rows passed high-confidence filter.")
-            # They were analysed (just filtered out): record them, or every
-            # later run pays to analyse them again.
-            record(analyzed_results)
-            return 1
 
     csv_text = render_results(results, "curator_desk_csv")
     out_path = Path(args.output)
@@ -685,7 +649,7 @@ def main() -> int:
     _write_text_atomically(out_path, csv_text)
     print(f"Wrote {len(results)} new row(s) to {out_path} ({total} total)")
 
-    record(analyzed_results)
+    record(results)
     return 0
 
 

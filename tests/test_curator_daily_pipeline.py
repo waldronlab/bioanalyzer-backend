@@ -557,16 +557,6 @@ def test_no_skip_analyzed_keeps_earlier_analyzed_pmids(monkeypatch, tmp_path, fl
     assert flaky["requested"] == []
 
 
-def test_high_confidence_run_with_no_rows_still_records_analysed_pmids(
-    monkeypatch, tmp_path, flaky
-):
-    assert _run(monkeypatch, tmp_path, ["1"], "--high-confidence-only") == 1
-    assert _state(tmp_path) == ["1"]
-    flaky["requested"].clear()
-    _run(monkeypatch, tmp_path, ["1"], "--high-confidence-only")
-    assert flaky["requested"] == []  # not paid for again
-
-
 def test_csv_is_replaced_atomically(monkeypatch, tmp_path, flaky):
     """The workflow commits the CSV even after a failed run, so a half-written
     CSV must never replace the old one (curator-desk publishes it)."""
