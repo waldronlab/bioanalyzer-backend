@@ -59,12 +59,12 @@ TABLE_COLUMNS = [
     "Title",
     "Year",
     "Likely signature",
-    "Signature confidence",
-    "In BugSigDB",
-    "Is review",
     "Host species",
     "Body regions",
     "Condition categories",
+    "In BugSigDB",
+    "Signature confidence",
+    "Is review",
     "Body site tags",
     "Condition tags",
     "Condition tags (taxa differ)",
@@ -237,7 +237,7 @@ def render_table(papers: pd.DataFrame, shown: pd.DataFrame) -> None:
             "PubMed": st.column_config.LinkColumn(
                 "PubMed", display_text=r"nih\.gov/(\d+)/", width="small"
             ),
-            "Title": st.column_config.TextColumn(width="large"),
+            "Title": st.column_config.TextColumn(width="medium"),
             "Year": st.column_config.NumberColumn(format="%d"),
         },
     )
