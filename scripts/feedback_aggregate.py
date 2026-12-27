@@ -48,6 +48,18 @@ def _accuracy_by_field(rows: list[dict]) -> dict[str, dict[str, int]]:
     return stats
 
 
+def _papers_by_verdict(rows: list[dict]) -> dict[str, int]:
+    """Distinct papers per overall verdict. A paper on which curators disagree
+    counts once under each verdict given."""
+    papers: dict[str, set[str]] = {}
+    for row in rows:
+        verdict = (row.get("overall_verdict") or "").strip()
+        pmid = (row.get("PMID") or "").strip()
+        if pmid and verdict and verdict != "Not reviewed":
+            papers.setdefault(verdict, set()).add(pmid)
+    return {verdict: len(pmids) for verdict, pmids in sorted(papers.items())}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Aggregate curator feedback CSVs")
     parser.add_argument(
@@ -55,7 +67,7 @@ def main() -> int:
     )
     parser.add_argument("-o", "--output", default="results/aggregated_feedback.csv")
     parser.add_argument(
-        "--report", action="store_true", help="Print per-field accuracy summary"
+        "--report", action="store_true", help="Print a summary of the feedback"
     )
     args = parser.parse_args()
 
@@ -96,8 +108,13 @@ def main() -> int:
     print(f"Aggregated {len(all_rows)} row(s) → {out_path}")
 
     if args.report:
+        print("\nPapers by verdict:")
+        for verdict, count in _papers_by_verdict(all_rows).items():
+            print(f"  {verdict}: {count}")
+        # Only files from the old value-entry form have per-field columns.
         stats = _accuracy_by_field(all_rows)
-        print("\nPer-field prediction feedback:")
+        if stats:
+            print("\nPer-field prediction feedback:")
         for field, counts in sorted(stats.items()):
             reviewed = counts.get("Correct", 0) + counts.get("Incorrect", 0)
             acc = counts.get("Correct", 0) / reviewed if reviewed else 0.0
