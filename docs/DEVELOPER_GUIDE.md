@@ -106,45 +106,65 @@ Routers have their own exception handling only when they bypass
 try/except inside a service function still needs its own call before the
 masked-or-not text gets logged or stored (e.g. in `job_store`).
 
-## Analysis cache
+## Stored analysis results
 
-`app/services/cache_manager.py` keeps one SQLite row per PMID in
-`analysis_cache` (`cache/analysis_cache.db`). The rules for what is stored and
-for how long live in `app/services/bugsigdb_analyzer/cache_policy.py`:
+Running an analysis again returns the same result. A hosted LLM can answer the
+same prompt differently each time, whatever the temperature or seed, so the
+guarantee comes from storing the result, not from the model.
 
-- Only LLM answers are cached; regex-fallback ("heuristic") results never are.
-- A result made from the abstract alone because the PMC full-text fetch failed
-  (timeout, NCBI error, unparsable XML) is cached with
-  `metadata.full_text_status = "failed"` and the cause in
-  `metadata.full_text_error`. It is reused for `INCOMPLETE_CACHE_VALIDITY_HOURS`
-  (default 1) instead of `CACHE_VALIDITY_HOURS` (default 24), then recomputed;
-  a later full-text result replaces it. It never replaces a fresh full-text
-  row. Papers that are not in PMC, or runs with `USE_FULLTEXT=0`, are complete.
-- The status is recorded only in the row's `metadata` column. The result
-  returned by the API and written to the curator CSV is unchanged.
-- Rows written before the status existed have none and count as complete.
+`app/services/cache_manager.py` keeps results in the `analysis_results` table
+of `cache/analysis_cache.db`, one row per PMID and *fingerprint*. The rules
+live in `app/services/bugsigdb_analyzer/cache_policy.py`:
 
-### Known limitation: the cache key is the PMID alone
+- **A finished result is reused without a time limit** while its fingerprint is
+  the same. The fingerprint is a hash of everything that shapes the answer: the
+  pipeline (v1 or v2), the configured model, the extraction and disambiguation
+  prompts, the settings `USE_FULLTEXT`, `INCLUDE_INDEX_TERMS`, `LLM_TEMPERATURE`
+  and `LLM_SEED`, the Condition matching settings and vocabulary, the grounding
+  backend, v2's RAG options, and `PIPELINE_VERSION`.
+- **Raise `PIPELINE_VERSION`** (in `cache_policy.py`) when a code change alters
+  results, for example new lookup keys in `app/normalization/`. Nothing detects
+  that automatically. Every paper is then analysed again the next time it is
+  requested, with one or more LLM calls each.
+- **`refresh=true`** (v1 and v2; `--refresh` in the CLI) analyses again and
+  replaces the stored result.
+- Old fingerprints' rows are kept. Switching back to an earlier model returns
+  its earlier results.
+- `in_bugsigdb` is looked up on every request, not taken from the stored row.
+- Requests for the same paper wait for each other, so two at once make one
+  analysis. This works within one process (see `UVICORN_WORKERS=1`).
 
-The v1 (`/api/v1/analyze`) and v2 (`/api/v2/analyze`) pipelines, and every
-LLM model, read and write the same row. v2 never reads the cache, but it
-overwrites the row, so a v1 request within the TTL may be answered with a v2
-(RAG) result or one made by a different model. `refresh=true` on v1 bypasses
-the cache.
+Some results are not final:
 
-Changing the key needs a migration. It has not been done, because:
+- **Heuristic (regex fallback) results are never stored**, so the LLM is asked
+  again next time.
+- **Incomplete results** are reused for `INCOMPLETE_CACHE_VALIDITY_HOURS`
+  (default 1), then retried. A result is incomplete when the full-text fetch
+  failed (`metadata.full_text_status = "failed"`), when OLS, the NCBI taxonomy,
+  the embedding model, the disambiguation call or a RAG step failed
+  (`metadata.failures`, collected by `app/utils/run_failures.py`), or when the
+  LLM's JSON had none of the expected fields. A retry reuses the stored LLM
+  answer if the paper's text is the same, and returns the stored result if it
+  gets no further. An incomplete result never replaces a finished one.
+- Papers that are not in PMC, and runs with `USE_FULLTEXT=0`, are complete.
 
-- `pmid` is the table's `PRIMARY KEY`, and `INSERT OR REPLACE` relies on it;
-- `cache/analysis_cache.db` sits on a bind mount shared by containers that may
-  run different versions during a rollout; and
-- `tests/test_integration.py` and `tests/test_cache_manager.py` pin the
-  current interface.
+The row's `metadata` also records the LLM's raw answer and `answered_by`, the
+model the provider says replied. That can differ from the configured name when
+a provider redirects a retired model. It is a record only and does not trigger
+a new analysis.
 
-A safe migration would be: add a new table keyed by
-`(pmid, pipeline, model)`; write to it while still reading the old table as a
-fallback for one TTL (24 h); then stop reading the old table. No in-place
-`ALTER` of `analysis_cache`, so an older container keeps working on the old
-table throughout.
+What a stored result does not notice: later changes to the paper in PubMed or
+PMC (new MeSH terms, full text released after an embargo) and a newer ontology
+store. Use `refresh` for those.
+
+### Rows from before fingerprints
+
+The older `analysis_cache` table has one row per PMID, with no record of the
+prompt or settings. It is no longer written by the analysis pipelines and
+nothing in it is deleted or converted. v1 still serves a row from it for
+`CACHE_VALIDITY_HOURS` (default 24) if the configured model made it and v2 did
+not; after that the paper is analysed once more and stored in the new table. An
+older container sharing the file keeps working on the old table.
 
 ## Daily curator pipeline state
 

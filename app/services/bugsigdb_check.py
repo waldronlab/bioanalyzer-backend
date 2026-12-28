@@ -128,10 +128,20 @@ def get_bugsigdb_pmids(force_refresh: bool = False) -> Set[int]:
     pmids = _load_from_local_file()
     if pmids is None:
         pmids = _load_from_remote()
+    if not pmids and _bugsigdb_pmids:
+        # A failed reload (the export is never really empty) must not turn
+        # every paper into "not in BugSigDB" for the next hour.
+        pmids = _bugsigdb_pmids
 
     _bugsigdb_pmids = pmids
     _cache_loaded_at = now
     return _bugsigdb_pmids
+
+
+def export_loaded() -> bool:
+    """Whether the last is_in_bugsigdb() answer came from a loaded export;
+    if not, its False means "unknown"."""
+    return bool(_bugsigdb_pmids)
 
 
 def is_in_bugsigdb(pmid: Union[int, str]) -> bool:

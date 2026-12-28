@@ -12,6 +12,7 @@ except ImportError:
     LITELLM_AVAILABLE = False
     LLMProviderManager = None
 
+from app.utils import run_failures
 from app.utils.config import GEMINI_TIMEOUT
 from app.utils.llm_response import is_llm_error_response
 from paperqa.types import Text
@@ -145,7 +146,6 @@ class ChunkReRanker:
                 prompt = self._create_rerank_prompt_10_scale(query, chunk.text)
                 response = await self.llm_manager.chat(
                     messages=[{"role": "user", "content": prompt}],
-                    temperature=0.1,
                     timeout=GEMINI_TIMEOUT,
                 )
                 if is_llm_error_response(response):
@@ -160,6 +160,7 @@ class ChunkReRanker:
                 )
                 reasoning = self._extract_reasoning(response.get("text", ""))
             except Exception:
+                run_failures.note("rag")
                 score = (await self._calculate_keyword_score(chunk.text, query)) * 10
                 reasoning = None
             results.append(RankedChunk(chunk, score, 0, reasoning))

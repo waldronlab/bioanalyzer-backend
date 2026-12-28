@@ -27,7 +27,9 @@ import os
 from typing import Any, Dict, Optional
 
 from app.normalization.bugsigdb_vocabulary import get_vocabulary
+from app.utils import run_failures
 from app.utils.credential_masking import mask_exception_message
+from app.utils.llm_response import is_llm_error_response
 
 from .field_extraction import _parse_json_object
 
@@ -128,7 +130,14 @@ async def disambiguate_condition(
             if asyncio.iscoroutine(call)
             else call
         )
-        parsed = _parse_json_object((response or {}).get("text", ""))
+        parsed = (
+            {}
+            if is_llm_error_response(response)
+            else _parse_json_object(response["text"])
+        )
+        if not parsed:
+            # No answer, as opposed to an answer of "none of these".
+            run_failures.note("disambiguation")
         choice: Optional[str] = parsed.get("curie")
         reason = str(parsed.get("reason") or "").strip()[:300]
         try:
@@ -136,6 +145,7 @@ async def disambiguate_condition(
         except (TypeError, ValueError):
             model_conf = None
     except Exception as e:
+        run_failures.note("disambiguation")
         logger.warning(
             "Condition disambiguation failed for PMID %s: %s",
             pmid,

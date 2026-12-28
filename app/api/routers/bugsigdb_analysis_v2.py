@@ -119,6 +119,7 @@ async def _analyze_single_rag(
     *,
     use_rag: bool,
     rag_config: Optional[RAGConfig],
+    force_refresh: bool = False,
 ) -> PaperAnalysisResultV2:
     """RAG-pipeline entry point for one-paper analysis — backs every /api/v2
     analysis endpoint (RAG on or off; use_rag=False already meant "run the
@@ -134,13 +135,9 @@ async def _analyze_single_rag(
     pmid = validate_pmid(pmid)
     logger.info(f"Starting RAG-path analysis for PMID {pmid} (use_rag={use_rag})")
 
-    # force_refresh is intentionally not threaded through here: unlike
-    # analyze_paper_simple (confirmed via tests/test_bugsigdb_analyzer.py to
-    # accept force_refresh), analyze_paper_with_rag's signature for a
-    # cache-bypass option hasn't been confirmed. Guessing wrong here means a
-    # hard TypeError on every request rather than a quiet no-op, so this is
-    # left out until the RAG service confirms/adds support for it.
-    result = await analyze_paper_with_rag(pmid, rag_config=rag_config, use_rag=use_rag)
+    result = await analyze_paper_with_rag(
+        pmid, rag_config=rag_config, use_rag=use_rag, force_refresh=force_refresh
+    )
     if not result:
         raise HTTPException(status_code=404, detail=f"Analysis failed for PMID {pmid}")
     return result
@@ -177,6 +174,7 @@ async def _analyze_batch(
     use_rag: bool,
     rag_config: Optional[RAGConfig],
     max_concurrent: int,
+    force_refresh: bool = False,
 ) -> BatchAnalysisResponseV2:
     """Bounded-concurrency batch analysis over the RAG path.
 
@@ -195,7 +193,10 @@ async def _analyze_batch(
         async with semaphore:
             try:
                 result = await _analyze_single_rag(
-                    pmid, use_rag=use_rag, rag_config=rag_config
+                    pmid,
+                    use_rag=use_rag,
+                    rag_config=rag_config,
+                    force_refresh=force_refresh,
                 )
                 return pmid, result, None
             except Exception as e:
@@ -244,6 +245,9 @@ async def analyze_paper(
     summary_quality: Optional[str] = Query(
         None, description="Summary quality: fast, balanced, high"
     ),
+    refresh: bool = Query(
+        False, description="Analyze again instead of returning the stored result"
+    ),
 ) -> PaperAnalysisResultV2:
     """
     Analyze a single paper for the essential BugSigDB fields with RAG support (GET variant).
@@ -262,6 +266,7 @@ async def analyze_paper(
     - `rerank_method`: Method for re-ranking ("keyword", "llm", "hybrid")
     - `summary_length`: Length of summaries ("short", "medium", "long")
     - `summary_quality`: Quality setting ("fast", "balanced", "high")
+    - `refresh`: Analyze again instead of returning the stored result
     """
     try:
         rag_config = _build_rag_config_from_overrides(
@@ -273,7 +278,9 @@ async def analyze_paper(
             summary_length=summary_length,
             summary_quality=summary_quality,
         )
-        return await _analyze_single_rag(pmid, use_rag=use_rag, rag_config=rag_config)
+        return await _analyze_single_rag(
+            pmid, use_rag=use_rag, rag_config=rag_config, force_refresh=refresh
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -305,7 +312,10 @@ async def analyze_paper_post(request: AnalysisRequestV2) -> PaperAnalysisResultV
         if request.use_rag and not rag_config:
             rag_config = _default_rag_config()
         return await _analyze_single_rag(
-            request.pmid, use_rag=request.use_rag, rag_config=rag_config
+            request.pmid,
+            use_rag=request.use_rag,
+            rag_config=rag_config,
+            force_refresh=request.refresh,
         )
     except HTTPException:
         raise
@@ -339,6 +349,7 @@ async def analyze_papers_batch(
             use_rag=request.use_rag,
             rag_config=rag_config,
             max_concurrent=request.max_concurrent,
+            force_refresh=request.refresh,
         )
     except HTTPException:
         raise

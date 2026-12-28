@@ -10,6 +10,7 @@ from urllib.parse import quote
 import requests
 
 from app.normalization.ontology_cache import get_cached_term, store_cached_term
+from app.utils import run_failures
 
 OLS_SEARCH_URL = "https://www.ebi.ac.uk/ols4/api/search"
 OLS_TERMS_URL = "https://www.ebi.ac.uk/ols4/api/terms"
@@ -125,6 +126,7 @@ def ols_search(
             return label, obo_id, mapping_confidence
         return None
     except (requests.exceptions.RequestException, ValueError):
+        run_failures.note("ols")
         return None
 
 
@@ -205,6 +207,7 @@ def fetch_term(
         response.raise_for_status()
         terms = response.json().get("_embedded", {}).get("terms", [])
     except (requests.exceptions.RequestException, ValueError, KeyError, AttributeError):
+        run_failures.note("ols")
         return None
     if not terms:
         return TermVerification(exists=False)
@@ -245,6 +248,7 @@ def is_in_branch(ontology_id: str, ontology: str, root_id: str) -> Optional[bool
         response.raise_for_status()
         terms = response.json().get("_embedded", {}).get("terms", [])
     except (requests.exceptions.RequestException, ValueError, KeyError, AttributeError):
+        run_failures.note("ols")
         return None
     ancestor_ids = set()
     for term in terms:

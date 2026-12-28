@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 import app.services.bugsigdb_analyzer as _pkg
 from app.utils.credential_masking import mask_exception_message
 from app.utils.config import ANALYSIS_TIMEOUT, GEMINI_API_KEY, INCLUDE_INDEX_TERMS
+from app.utils import run_failures
 
 from . import cache_policy
 from .condition_disambiguation import disambiguate_condition
@@ -46,9 +47,25 @@ async def analyze_paper_with_rag(
     pmid: str,
     rag_config: Optional[Dict] = None,
     use_rag: bool = True,
+    force_refresh: bool = False,
 ) -> Optional[Dict]:
-    """Analyse a paper with optional RAG augmentation."""
+    """Analyse a paper with optional RAG augmentation.
+
+    Like v1, a finished result is stored and returned again until something
+    that produced it changes (here also the RAG settings) or *force_refresh*.
+    """
+    async with cache_policy.paper_lock(cache_policy.PIPELINE_V2, pmid):
+        return await _analyze_paper_with_rag(pmid, rag_config, use_rag, force_refresh)
+
+
+async def _analyze_paper_with_rag(
+    pmid: str, rag_config: Optional[Dict], use_rag: bool, force_refresh: bool
+) -> Optional[Dict]:
     start_time = time.time()
+    # A stored result that isn't final: analyse again, and return this one if
+    # that gets no further.
+    previous: Optional[Dict[str, Any]] = None
+    failures = run_failures.start()
 
     try:
         cache_manager = _pkg.get_cache_manager()
@@ -71,12 +88,28 @@ async def analyze_paper_with_rag(
         use_rag_final = use_rag and (
             rag_config_dict is None or rag_config_dict.get("enabled", True)
         )
+
+        # ── Cache check (as in simple_analysis.py) ─────────────────────────
+        fingerprint = cache_policy.fingerprint(
+            cache_policy.PIPELINE_V2,
+            rag_options=(rag_config_dict or {}) if use_rag_final else None,
+        )
+        if not force_refresh:
+            cached = cache_policy.find(
+                cache_manager, pmid, cache_policy.PIPELINE_V2, fingerprint
+            )
+            if cached and cache_policy.is_reusable(cache_manager, cached):
+                logger.info("Returning stored RAG analysis for PMID %s", pmid)
+                return await cache_policy.serve(cached, pmid)
+            if cached and cache_policy.is_fallback(cache_manager, cached):
+                previous = cached
+
         logger.info("Starting RAG analysis for PMID %s (RAG=%s)", pmid, use_rag_final)
 
         texts = await pubmed_retriever.get_texts_for_analysis_async(pmid)
         if not texts.get("title") and not texts.get("abstract"):
             logger.warning("No content found for PMID %s", pmid)
-            return None
+            return await cache_policy.serve(previous, pmid) if previous else None
 
         title = texts.get("title", "")
         abstract = texts.get("abstract", "")
@@ -95,9 +128,23 @@ async def analyze_paper_with_rag(
             logger.warning("No analysable text for PMID %s", pmid)
             return None
 
+        # A retry with the same text repeats only what failed: the RAG steps
+        # and then the LLM call, or else just the lookups on its stored answer.
+        stored_answer = cache_policy.stored_answer(previous, analysis_text)
+        if stored_answer and not cache_policy.lookups_failed(previous):
+            cache_policy.confirm_text(cache_manager, pmid, previous, texts)
+            return await cache_policy.serve(previous, pmid)
+        retrying_rag = bool(stored_answer) and cache_policy.rag_failed(previous)
+        retrying_lookups = bool(stored_answer) and not retrying_rag
+
         # ── Optional chunking ──────────────────────────────────────────────
         chunks = None
-        if use_rag_final and full_text and len(full_text) > 1_000:
+        if (
+            use_rag_final
+            and full_text
+            and len(full_text) > 1_000
+            and not retrying_lookups
+        ):
             try:
                 from app.utils.chunking import ChunkingService
 
@@ -111,6 +158,7 @@ async def analyze_paper_with_rag(
                     "Created %d section-aware chunks for PMID %s", len(chunks), pmid
                 )
             except Exception as chunk_error:
+                run_failures.note(cache_policy.RAG_FAILURE)
                 logger.warning(
                     "Chunking failed for PMID %s: %s",
                     pmid,
@@ -143,6 +191,7 @@ async def analyze_paper_with_rag(
                     max_sources=_rc.get("max_sources"),
                 )
             except Exception as rag_error:
+                run_failures.note(cache_policy.RAG_FAILURE)
                 logger.warning(
                     "RAG context retrieval failed for PMID %s: %s",
                     pmid,
@@ -152,13 +201,22 @@ async def analyze_paper_with_rag(
         processing_time = time.time() - start_time
 
         # ── LLM extraction (JSON mode, one retry) ──────────────────────────
-        payload = await _extract_payload_with_retry(
-            context_text=context_for_prompt,
-            title=title,
-            journal=texts.get("journal", ""),
-            year=year if year is not None else "",
-            pmid=pmid,
-        )
+        if retrying_rag and failures:
+            logger.info("RAG steps still failing for PMID %s", pmid)
+            return await cache_policy.serve(previous, pmid)
+        if retrying_lookups:
+            payload = stored_answer
+        else:
+            payload = await _extract_payload_with_retry(
+                context_text=context_for_prompt,
+                title=title,
+                journal=texts.get("journal", ""),
+                year=year if year is not None else "",
+                pmid=pmid,
+            )
+        if not payload and cache_policy.has_answer(previous):
+            logger.warning("LLM failed for PMID %s; returning stored result", pmid)
+            return await cache_policy.serve(previous, pmid)
         if not payload:
             logger.warning(
                 "No LLM payload for PMID %s after retry; using heuristic fallback",
@@ -174,6 +232,9 @@ async def analyze_paper_with_rag(
             _field_results_from_unified_payload, payload
         )
         field_results = _postprocess_field_results(field_results, analysis_text)
+        if retrying_lookups and failures:
+            logger.info("Lookups still failing for PMID %s: %s", pmid, failures)
+            return await cache_policy.serve(previous, pmid)
         if "condition" in field_results:
             field_results["condition"] = await disambiguate_condition(
                 field_results["condition"],
@@ -223,6 +284,8 @@ async def analyze_paper_with_rag(
                 rag_config_dict=rag_config_dict,
                 processing_time=processing_time,
             )
+        elif retrying_lookups:
+            result["rag_stats"] = previous["analysis_data"].get("rag_stats")
 
         logger.info(
             "RAG analysis completed for PMID %s in %.2fs (source=%s)",
@@ -231,9 +294,7 @@ async def analyze_paper_with_rag(
             extraction_source,
         )
 
-        # Only an LLM answer is cached (see simple_analysis.py): the v1 and
-        # v2 pipelines share one cache row per PMID, so a heuristic v2 result
-        # would also replace a good v1 row.
+        # Only an LLM answer is cached (see simple_analysis.py).
         if extraction_source != SOURCE_LLM:
             logger.info("Not caching heuristic-fallback RAG result for PMID %s", pmid)
             return result
@@ -243,13 +304,14 @@ async def analyze_paper_with_rag(
             "publication_date": texts.get("publication_date", ""),
             "authors": texts.get("authors", []),
             **cache_policy.coverage_metadata(texts),
+            **cache_policy.provenance_metadata(analysis_text, payload, failures),
         }
-        # An abstract-only result (full-text fetch failed) must not replace a
-        # fresh full-text row, which v1 would then serve (see cache_policy).
-        if not cache_policy.should_store(cache_manager, pmid, cache_metadata):
+        if not cache_policy.should_store(
+            cache_manager, pmid, fingerprint, cache_metadata
+        ):
             logger.info(
-                "Not replacing the cached full-text result for PMID %s with an "
-                "abstract-only RAG result",
+                "Not replacing the finished RAG result for PMID %s with an "
+                "incomplete one",
                 pmid,
             )
             return result
@@ -260,6 +322,8 @@ async def analyze_paper_with_rag(
                 metadata=cache_metadata,
                 source=model_label,
                 confidence=_avg_confidence(field_results),
+                fingerprint=fingerprint,
+                pipeline=cache_policy.PIPELINE_V2,
             )
         except Exception as cache_error:
             logger.warning(
@@ -274,7 +338,7 @@ async def analyze_paper_with_rag(
         logger.error(
             "Error in RAG analysis for PMID %s: %s", pmid, mask_exception_message(e)
         )
-        return None
+        return await cache_policy.serve(previous, pmid) if previous else None
 
 
 def _collect_rag_stats(

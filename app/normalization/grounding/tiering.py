@@ -169,15 +169,18 @@ def _ground_static_match(
     if check.exists:
         branch_ok = backend.reachable_from(ontology_id, root_id, ontology)
 
-    _pkg.store_cached_grounding(
-        ontology_id,
-        term_exists=check.exists,
-        label=check.label,
-        is_obsolete=check.is_obsolete,
-        replaced_by=check.replaced_by,
-        branch_ok=branch_ok,
-        root_id=root_id,
-    )
+    # An unfinished check (branch lookup failed) isn't cached: it would count
+    # as passed for the cache's whole 30 days instead of being tried again.
+    if not check.exists or branch_ok is not None:
+        _pkg.store_cached_grounding(
+            ontology_id,
+            term_exists=check.exists,
+            label=check.label,
+            is_obsolete=check.is_obsolete,
+            replaced_by=check.replaced_by,
+            branch_ok=branch_ok,
+            root_id=root_id,
+        )
     return GroundingCheck(
         exists=check.exists,
         label=check.label,

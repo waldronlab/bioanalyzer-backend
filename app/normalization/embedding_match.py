@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from app.normalization.bugsigdb_vocabulary import BugSigDBVocabulary, get_vocabulary
+from app.utils import run_failures
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +137,7 @@ def nearest(
         return []
     model = _get_model()
     if model is None:
+        run_failures.note("embedding_model")
         return []
     labels, curies, matrix = _get_index(vocab, model)
     query = model.encode(

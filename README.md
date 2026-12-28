@@ -159,7 +159,7 @@ export RAG_TOP_K_CHUNKS=20
 
 - `USE_FULLTEXT=true` - Enable full text retrieval (slower but more accurate)
 - `API_TIMEOUT=30` - Request timeout in seconds
-- `CACHE_VALIDITY_HOURS=24` - How long to cache results
+- `CACHE_VALIDITY_HOURS=24` - How long results stored by older versions are still used
 
 ## Architecture
 
@@ -206,7 +206,7 @@ Gemini is the default because it's cheap and works well for this use case.
 - **Memory**: ~100-200MB base, +50MB per concurrent request
 - **Cache hit rate**: 60-80% for frequently analyzed papers
 
-Cache is SQLite-based, stored in `cache/analysis_cache.db`. Results valid for 24 hours by default.
+Cache is SQLite-based, stored in `cache/analysis_cache.db`. Running an analysis again returns the stored result until the model, prompt or settings change; use `--refresh` to analyse a paper again.
 
 ## Validation & Benchmarking
 

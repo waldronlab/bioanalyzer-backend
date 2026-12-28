@@ -7,6 +7,7 @@ from typing import List, Dict, Optional, Tuple
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.utils import run_failures
 from app.utils.credential_masking import mask_exception_message
 from app.utils.llm_response import (
     is_llm_error_response as _is_llm_failure,
@@ -45,7 +46,7 @@ class SummarizationConfig:
     summary_length: str = "medium"
     quality: str = "balanced"
     max_key_points: int = 5
-    temperature: float = 0.3
+    temperature: Optional[float] = None  # None = the configured LLM_TEMPERATURE
     use_cache: bool = True
 
 
@@ -121,8 +122,12 @@ Summary should:
         }
 
     def _get_cache_key(self, chunk_text: str, query: str, summary_length: str) -> str:
-        """Generate cache key for summary (non-cryptographic)."""
-        content = f"{chunk_text[:500]}_{query}_{summary_length}"
+        """Generate cache key for summary (non-cryptographic).
+
+        Covers the model and the whole chunk: summaries never expire, so with
+        neither, a new model or edited text kept getting the old summary."""
+        model = getattr(self.summary_llm, "model", None)
+        content = f"{model}_{chunk_text}_{query}_{summary_length}"
         return hashlib.sha256(content.encode()).hexdigest()
 
     def _load_cached_summary(self, cache_key: str) -> Optional[Dict]:
@@ -205,6 +210,7 @@ Summary should:
                     timeout=GEMINI_TIMEOUT,
                 )
                 if _is_llm_failure(response):
+                    run_failures.note("rag")
                     # LLMProviderManager.chat() does not raise on provider
                     # errors/timeouts: it returns {"text": "Error: ...",
                     # "error": ...}. Using that text as the summary fed the
@@ -220,6 +226,7 @@ Summary should:
                     confidence = response.get("confidence", 0.5)
                     llm_summarized = True
             except Exception as e:
+                run_failures.note("rag")
                 logger.error("Summary LLM failed: %s", mask_exception_message(e))
                 # Fallback to simple extraction
                 summary_text = self._extract_key_sentences(chunk_text, query)
@@ -371,7 +378,10 @@ Summary should:
 
             for j, result in enumerate(batch_results):
                 if isinstance(result, Exception):
-                    logger.error(f"Summary generation failed: {result}")
+                    run_failures.note("rag")
+                    logger.error(
+                        "Summary generation failed: %s", mask_exception_message(result)
+                    )
                     # Create empty summary as fallback. batch_results[j]
                     # corresponds 1:1 to batch[j], and batch is
                     # tasks[i : i + batch_size] built from chunks in the

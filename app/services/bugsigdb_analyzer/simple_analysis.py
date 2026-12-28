@@ -9,8 +9,9 @@ from typing import Any, Dict, Optional
 
 import app.services.bugsigdb_analyzer as _pkg
 from app.utils.credential_masking import mask_exception_message
-from app.utils.config import ANALYSIS_TIMEOUT, CACHE_VALIDITY_HOURS, INCLUDE_INDEX_TERMS
+from app.utils.config import ANALYSIS_TIMEOUT, INCLUDE_INDEX_TERMS
 from app.utils.llm_response import is_llm_error_response, is_llm_timeout_response
+from app.utils import run_failures
 
 from . import cache_policy
 from .condition_disambiguation import disambiguate_condition
@@ -20,7 +21,6 @@ from .field_extraction import (
     _build_curation_summary,
     _field_results_from_unified_payload,
     _heuristic_payload_from_text,
-    _is_low_quality_cached_result,
     _parse_json_object,
     _postprocess_field_results,
     _resolve_diff_abundance,
@@ -58,7 +58,8 @@ async def _extract_payload_with_retry(
     """Run the unified extraction prompt in JSON mode, retrying once when the
     model returns nothing parseable.
 
-    Returns the parsed payload tagged ``_source="llm"``, or ``{}`` when both
+    Returns the parsed payload tagged ``_source="llm"`` (and
+    ``_answered_by``: the model the provider says answered), or ``{}`` when both
     attempts fail (or the call times out) so the caller can fall back to the
     heuristic extractor. Never raises.
     """
@@ -125,6 +126,9 @@ async def _extract_payload_with_retry(
         )
         if payload:
             payload["_source"] = SOURCE_LLM
+            answered_by = response.get("model_version") or response.get("model")
+            if answered_by:
+                payload["_answered_by"] = answered_by
             return payload
 
         if attempt < _LLM_ATTEMPTS:
@@ -160,9 +164,24 @@ async def analyze_paper_simple(
     """
     Extract BugSigDB fields from a paper (single LLM call, cache-aware).
 
+    A finished result is stored and returned again on later calls, however
+    old, until the model, prompts or settings change (see cache_policy) or
+    *force_refresh* asks for a new analysis.
+
     Returns a result dict conforming to the Output contract at the top of
     this module, or None when no content can be retrieved.
     """
+    async with cache_policy.paper_lock(cache_policy.PIPELINE_V1, pmid):
+        return await _analyze_paper_simple(pmid, force_refresh)
+
+
+async def _analyze_paper_simple(
+    pmid: str, force_refresh: bool
+) -> Optional[Dict[str, Any]]:
+    # A stored result that isn't final: analyse again, and return this one if
+    # that gets no further.
+    previous: Optional[Dict[str, Any]] = None
+    failures = run_failures.start()
     try:
         cache_manager = _pkg.get_cache_manager()
         pubmed_retriever = _pkg.get_pubmed_retriever()
@@ -172,51 +191,19 @@ async def analyze_paper_simple(
             return None
 
         # ── Cache check ────────────────────────────────────────────────────
-        cached = cache_manager.get_analysis_result(pmid)
-        low_quality_cached: Optional[Dict[str, Any]] = None
-
-        if (
-            not force_refresh
-            and cached
-            and not cache_policy.is_reusable(cache_manager, cached)
-            and cache_policy.is_fallback(cache_manager, cached)
-        ):
-            # Abstract-only row (the full-text fetch had failed) past its
-            # short TTL: try again for the full text; serve it if that fails.
-            low_quality_cached = cached.get("analysis_data") or None
-            logger.info(
-                "Cached result for PMID %s was made without the full text; "
-                "recomputing",
-                pmid,
-            )
-        elif (
-            not force_refresh
-            and cached
-            and cache_policy.is_reusable(cache_manager, cached)
-        ):
-            cached_analysis = cached.get("analysis_data") or {}
-            if _is_low_quality_cached_result(cached_analysis):
-                low_quality_cached = cached_analysis
-                logger.info(
-                    "Cached result for PMID %s has all essential fields ABSENT; recomputing",
-                    pmid,
-                )
-            elif cached_analysis.get("extraction_source") == SOURCE_HEURISTIC:
-                # A regex-fallback result is what an LLM outage produced, not
-                # an answer. Rows written before heuristic results stopped
-                # being cached (below) would otherwise be served for the full
-                # cache lifetime. Recompute; keep it as the fallback.
-                low_quality_cached = cached_analysis
-                logger.info(
-                    "Cached result for PMID %s came from the heuristic fallback; "
-                    "recomputing",
-                    pmid,
-                )
-            else:
-                logger.info("Returning cached analysis for PMID %s", pmid)
-                return cached_analysis
-        elif force_refresh and cached:
+        fingerprint = cache_policy.fingerprint(cache_policy.PIPELINE_V1)
+        if force_refresh:
             logger.info("Force-refresh for PMID %s; bypassing cache", pmid)
+        else:
+            cached = cache_policy.find(
+                cache_manager, pmid, cache_policy.PIPELINE_V1, fingerprint
+            )
+            if cached and cache_policy.is_reusable(cache_manager, cached):
+                logger.info("Returning stored analysis for PMID %s", pmid)
+                return await cache_policy.serve(cached, pmid)
+            if cached and cache_policy.is_fallback(cache_manager, cached):
+                logger.info("Stored result for PMID %s isn't final; retrying", pmid)
+                previous = cached
 
         # ── Retrieve content ───────────────────────────────────────────────
         start_time = time.time()
@@ -225,9 +212,7 @@ async def analyze_paper_simple(
 
         if not texts.get("title") and not texts.get("abstract"):
             logger.warning("No content found for PMID %s", pmid)
-            if low_quality_cached is not None:
-                return low_quality_cached
-            return None
+            return await cache_policy.serve(previous, pmid) if previous else None
 
         title = texts.get("title", "")
         abstract = texts.get("abstract", "")
@@ -247,13 +232,25 @@ async def analyze_paper_simple(
             return None
 
         # ── LLM extraction (JSON mode, one retry) ──────────────────────────
-        payload = await _extract_payload_with_retry(
-            context_text=analysis_text,
-            title=title,
-            journal=texts.get("journal", ""),
-            year=year if year is not None else "",
-            pmid=pmid,
-        )
+        # On a retry with the same text, keep the LLM's stored answer and only
+        # repeat the lookups that failed; if none did, there is nothing to redo.
+        payload = cache_policy.stored_answer(previous, analysis_text)
+        retrying_lookups = bool(payload)
+        if retrying_lookups:
+            if not cache_policy.lookups_failed(previous):
+                cache_policy.confirm_text(cache_manager, pmid, previous, texts)
+                return await cache_policy.serve(previous, pmid)
+        else:
+            payload = await _extract_payload_with_retry(
+                context_text=analysis_text,
+                title=title,
+                journal=texts.get("journal", ""),
+                year=year if year is not None else "",
+                pmid=pmid,
+            )
+        if not payload and cache_policy.has_answer(previous):
+            logger.warning("LLM failed for PMID %s; returning stored result", pmid)
+            return await cache_policy.serve(previous, pmid)
         if not payload:
             logger.warning(
                 "No LLM payload for PMID %s after retry; using heuristic fallback",
@@ -269,6 +266,9 @@ async def analyze_paper_simple(
             _field_results_from_unified_payload, payload
         )
         field_results = _postprocess_field_results(field_results, analysis_text)
+        if retrying_lookups and failures:
+            logger.info("Lookups still failing for PMID %s: %s", pmid, failures)
+            return await cache_policy.serve(previous, pmid)
         if "condition" in field_results:
             field_results["condition"] = await disambiguate_condition(
                 field_results["condition"],
@@ -318,9 +318,8 @@ async def analyze_paper_simple(
 
         # ── Cache result ───────────────────────────────────────────────────
         # Only an LLM answer is cached. A heuristic result means the LLM
-        # failed (outage, rate limit, timeout); caching it served regex-quality
-        # fields for CACHE_VALIDITY_HOURS after the provider recovered, and
-        # overwrote any earlier good row for this PMID.
+        # failed (outage, rate limit, timeout); caching it would keep serving
+        # regex-quality fields after the provider recovered.
         if extraction_source != SOURCE_LLM:
             logger.info("Not caching heuristic-fallback result for PMID %s", pmid)
             return result
@@ -330,13 +329,17 @@ async def analyze_paper_simple(
             "publication_date": texts.get("publication_date", ""),
             "authors": texts.get("authors", []),
             **cache_policy.coverage_metadata(texts),
+            **cache_policy.provenance_metadata(analysis_text, payload, failures),
         }
-        if not cache_policy.should_store(cache_manager, pmid, cache_metadata):
+        if not cache_policy.should_store(
+            cache_manager, pmid, fingerprint, cache_metadata
+        ):
             logger.info(
-                "Not replacing the cached full-text result for PMID %s with an "
-                "abstract-only one (full text: %s)",
+                "Not replacing the finished result for PMID %s with an "
+                "incomplete one (full text: %s; failed: %s)",
                 pmid,
-                cache_metadata["full_text_error"] or "unavailable",
+                cache_metadata["full_text_error"] or "ok",
+                failures or "nothing",
             )
             return result
         try:
@@ -346,6 +349,8 @@ async def analyze_paper_simple(
                 metadata=cache_metadata,
                 source=model_label,
                 confidence=_avg_confidence(field_results),
+                fingerprint=fingerprint,
+                pipeline=cache_policy.PIPELINE_V1,
             )
         except Exception as cache_error:
             logger.warning(
@@ -362,6 +367,4 @@ async def analyze_paper_simple(
             pmid,
             mask_exception_message(e),
         )
-        if "low_quality_cached" in locals() and low_quality_cached is not None:
-            return low_quality_cached
-        return None
+        return await cache_policy.serve(previous, pmid) if previous else None

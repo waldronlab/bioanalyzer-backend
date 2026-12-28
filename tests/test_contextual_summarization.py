@@ -78,7 +78,7 @@ class TestSummarizationConfig:
         assert config.summary_length == "medium"
         assert config.quality == "balanced"
         assert config.max_key_points == 5
-        assert config.temperature == 0.3
+        assert config.temperature is None  # the configured LLM_TEMPERATURE
         assert config.use_cache is True
 
     def test_custom_config(self):

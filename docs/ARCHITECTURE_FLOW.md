@@ -366,7 +366,8 @@ curl -X POST http://localhost:8000/api/v1/analyze-url \
 #### CacheManager (PMID Workflow)
 - **Technology:** SQLite
 - **Tables:**
-  - `analysis_cache` - Analysis results
+  - `analysis_results` - Analysis results, per paper and model/prompt/settings
+  - `analysis_cache` - Results from older versions (read only)
   - `paper_metadata` - Paper metadata
   - `full_text_cache` - Full text content
 
@@ -636,7 +637,7 @@ BioAnalyzer fields
 flowchart LR
     CLI["CLI\nBioAnalyzer analyze 30599284 --format json"]
     API["FastAPI\nGET/POST /api/v1/analyze/{pmid}"]
-    CACHE["CacheManager\nSQLite (24h validity)"]
+    CACHE["CacheManager\nSQLite (stored results)"]
     RETR["PubMedRetriever\nNCBI / PMC"]
     QA["UnifiedQA\nGemini or PaperQA agent"]
     OUTPUT["CLI Output\n6 BugSigDB fields"]

@@ -2,8 +2,8 @@
 like complete results (app/services/bugsigdb_analyzer/cache_policy.py).
 
 Before: a PMC timeout returned "" for the full text - the same as "this paper
-isn't in PMC" - and the abstract-only analysis was cached for
-CACHE_VALIDITY_HOURS like any other, replacing a good full-text row.
+isn't in PMC" - and the abstract-only analysis was cached like any other,
+replacing a good full-text row.
 
 The cache tests use a real SQLite CacheManager in tmp_path; only PubMed and
 the LLM are faked.
@@ -31,6 +31,7 @@ from app.services.data_retrieval import (
     AnalysisTexts,
     PubMedRetriever,
 )
+from app.utils import run_failures
 
 PMID = "12345678"
 
@@ -136,6 +137,8 @@ GOOD = '{"host_species_raw": "human", "condition_raw": "IBD"}'
 @pytest.fixture(autouse=True)
 def _no_disambiguation(monkeypatch):
     monkeypatch.setenv("CONDITION_LLM_DISAMBIGUATION", "0")
+    # A failed OLS lookup makes a result incomplete as well; not the subject here.
+    monkeypatch.setattr(run_failures, "note", lambda service: None)
 
 
 @pytest.fixture
@@ -146,12 +149,23 @@ def cache(tmp_path):
 
 
 def _age_row(cache, hours):
-    """Make the cached row for PMID look *hours* old."""
+    """Make the stored rows for PMID look *hours* old."""
     when = (datetime.now() - timedelta(hours=hours)).isoformat()
     with sqlite3.connect(cache.db_path) as conn:
-        conn.execute(
-            "UPDATE analysis_cache SET timestamp = ? WHERE pmid = ?", (when, PMID)
-        )
+        for table in ("analysis_cache", "analysis_results"):
+            conn.execute(
+                f"UPDATE {table} SET timestamp = ? WHERE pmid = ?", (when, PMID)
+            )
+
+
+def _row(cache, pipeline="v1"):
+    """The one stored result for PMID made by *pipeline*."""
+    with sqlite3.connect(cache.db_path) as conn:
+        [(fingerprint,)] = conn.execute(
+            "SELECT fingerprint FROM analysis_results WHERE pmid = ? AND pipeline = ?",
+            (PMID, pipeline),
+        ).fetchall()
+    return cache.get_analysis_result(PMID, fingerprint=fingerprint)
 
 
 def _retriever_double(status, full_text=""):
@@ -193,15 +207,15 @@ async def _analyze(cache, retriever, *, refresh=False, rag=False):
         return await analyze_paper_simple(PMID, force_refresh=refresh)
 
 
-def _status(cache):
-    return cache.get_analysis_result(PMID)["metadata"].get("full_text_status")
+def _status(cache, pipeline="v1"):
+    return _row(cache, pipeline)["metadata"].get("full_text_status")
 
 
 @pytest.mark.asyncio
 async def test_incomplete_result_is_cached_with_its_reason(cache):
     retriever = _retriever_double(FULLTEXT_FAILED)
     result = await _analyze(cache, retriever)
-    row = cache.get_analysis_result(PMID)
+    row = _row(cache)
     assert row["metadata"]["full_text_status"] == FULLTEXT_FAILED
     assert row["metadata"]["full_text_error"] == "timeout"
     # The API result itself has no new keys.
@@ -233,9 +247,9 @@ async def test_later_full_text_replaces_incomplete_result(cache):
     full.get_texts_for_analysis_async.assert_called_once()
     assert _status(cache) == FULLTEXT_RETRIEVED
 
-    # Now complete: served for the normal TTL without refetching.
+    # Now complete: served from then on without refetching.
     again = _retriever_double(FULLTEXT_RETRIEVED)
-    _age_row(cache, 2)
+    _age_row(cache, 24 * 365)
     await _analyze(cache, again)
     again.get_texts_for_analysis_async.assert_not_called()
 
@@ -254,14 +268,16 @@ async def test_v2_incomplete_result_does_not_replace_complete_row(cache):
     await _analyze(cache, _retriever_double(FULLTEXT_RETRIEVED, full_text="BODY"))
     await _analyze(cache, _retriever_double(FULLTEXT_FAILED), rag=True)
     assert _status(cache) == FULLTEXT_RETRIEVED
+    assert _status(cache, "v2") == FULLTEXT_FAILED
 
 
 @pytest.mark.asyncio
-async def test_incomplete_result_replaces_expired_complete_row(cache):
+async def test_incomplete_result_does_not_replace_an_old_complete_row(cache):
+    """Finished results don't expire, so their age makes no difference."""
     await _analyze(cache, _retriever_double(FULLTEXT_RETRIEVED, full_text="BODY"))
     _age_row(cache, 48)
-    await _analyze(cache, _retriever_double(FULLTEXT_FAILED))
-    assert _status(cache) == FULLTEXT_FAILED
+    await _analyze(cache, _retriever_double(FULLTEXT_FAILED), refresh=True)
+    assert _status(cache) == FULLTEXT_RETRIEVED
 
 
 @pytest.mark.asyncio
@@ -277,29 +293,12 @@ async def test_incomplete_row_is_the_fallback_when_recompute_finds_nothing(cache
     "status", [FULLTEXT_NOT_AVAILABLE, FULLTEXT_DISABLED, FULLTEXT_RETRIEVED]
 )
 @pytest.mark.asyncio
-async def test_complete_results_keep_the_normal_ttl(cache, status):
+async def test_complete_results_do_not_expire(cache, status):
     await _analyze(cache, _retriever_double(status))
-    _age_row(cache, 2)
+    _age_row(cache, 24 * 365)
     again = _retriever_double(status)
     await _analyze(cache, again)
     again.get_texts_for_analysis_async.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_rows_written_before_this_change_still_serve_for_24h(cache):
-    """Existing cache rows have no status: complete, as they always were."""
-    await _analyze(cache, _retriever_double(FULLTEXT_FAILED))
-    # Rewrite the row's metadata the way older versions stored it.
-    with sqlite3.connect(cache.db_path) as conn:
-        conn.execute(
-            "UPDATE analysis_cache SET metadata = ? WHERE pmid = ?",
-            ('{"title": "old row"}', PMID),
-        )
-    _age_row(cache, 20)
-    retriever = _retriever_double(FULLTEXT_RETRIEVED)
-    result = await _analyze(cache, retriever)
-    retriever.get_texts_for_analysis_async.assert_not_called()
-    assert result["pmid"] == PMID
 
 
 def test_plain_dict_texts_count_as_complete():

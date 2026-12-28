@@ -11,6 +11,7 @@ import requests
 from app.normalization.local_lookup import local_lookup
 from app.normalization.ontology_cache import get_cached_term, store_cached_term
 from app.normalization.types import LookupMatcher, NormalizedTerm, is_null_like
+from app.utils import run_failures
 from app.utils.ncbi_rate_limiter import wait_for_ncbi_slot
 
 SPECIES_LOOKUP: Dict[str, Tuple[str, str]] = {
@@ -129,6 +130,6 @@ def normalize_host_species(raw_text: str) -> NormalizedTerm:
                     0.9,
                 )
     except (requests.exceptions.RequestException, ValueError, KeyError):
-        pass
+        run_failures.note("ncbi_taxonomy")
 
     return NormalizedTerm(raw_text.strip(), "", "PARTIALLY_PRESENT", 0.5)

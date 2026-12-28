@@ -247,7 +247,7 @@ BioAnalyzer analyze 22339879,25444008,25599982
 # From a file, curator-desk CSV output (the format curator_table/curator_table_r expect)
 BioAnalyzer analyze --file pmids.txt --format csv -o predictions.csv
 
-# Force recompute, bypassing the 24h SQLite cache
+# Analyse again instead of returning the stored result
 BioAnalyzer analyze 25444008 --refresh
 
 # All fields + per-field PRESENT/PARTIALLY_PRESENT/ABSENT status, for validation scripts

@@ -198,7 +198,7 @@ class TestBatchAnalysisV2:
         # else before this mock is ever reached, which would otherwise drop
         # BOTH pmids (not just the intentionally-failing one) and make this
         # test's own assertions impossible to satisfy.
-        async def side_effect(pmid, rag_config=None, use_rag=True):
+        async def side_effect(pmid, rag_config=None, use_rag=True, **_):
             if pmid == "222":
                 raise RuntimeError("boom")
             return _mock_result(pmid)
@@ -230,7 +230,7 @@ class TestBatchAnalysisV2:
         """3 PMIDs, 1 fails: results/failed counts and the failed PMID must
         reconcile against the request, not just be a filtered-down list."""
 
-        async def side_effect(pmid, rag_config=None, use_rag=True):
+        async def side_effect(pmid, rag_config=None, use_rag=True, **_):
             if pmid == "222":
                 raise RuntimeError("boom")
             return _mock_result(pmid)
@@ -268,7 +268,7 @@ class TestBatchAnalysisV2:
         to the final JSON response, independent of the others."""
         membership = {"111": True, "222": False, "333": True, "444": False}
 
-        async def side_effect(pmid, rag_config=None, use_rag=True):
+        async def side_effect(pmid, rag_config=None, use_rag=True, **_):
             return _mock_result(pmid, in_bugsigdb=membership[pmid])
 
         mock_analyze.side_effect = side_effect

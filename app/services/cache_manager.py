@@ -89,6 +89,27 @@ class CacheManager:
             """
             )
 
+            # Finished analyses, one row per paper and per fingerprint of what
+            # produced them (see bugsigdb_analyzer/cache_policy.py). A new
+            # table rather than new columns on analysis_cache: that one is
+            # keyed by PMID alone and an older container sharing this file
+            # still uses it.
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS analysis_results (
+                    pmid TEXT NOT NULL,
+                    fingerprint TEXT NOT NULL,
+                    pipeline TEXT,
+                    analysis_data TEXT,
+                    metadata TEXT,
+                    timestamp TEXT,
+                    source TEXT,
+                    confidence REAL,
+                    PRIMARY KEY (pmid, fingerprint)
+                )
+            """
+            )
+
             cursor.execute(
                 """
                 CREATE TABLE IF NOT EXISTS metadata_cache (
@@ -177,29 +198,45 @@ class CacheManager:
         metadata: Dict,
         source: str = "gemini",
         confidence: float = 0.0,
+        *,
+        fingerprint: str = "",
+        pipeline: str = "",
     ) -> bool:
-        """Store analysis results in the cache database."""
+        """Store an analysis: in analysis_results under (pmid, fingerprint),
+        or without a fingerprint in the older analysis_cache under the PMID."""
         start_time = time.time()
         conn = None
         try:
             conn = self._get_connection()
             cursor = conn.cursor()
 
-            cursor.execute(
-                """
-                INSERT OR REPLACE INTO analysis_cache
-                (pmid, analysis_data, metadata, timestamp, source, confidence)
-                VALUES (?, ?, ?, ?, ?, ?)
-            """,
-                (
-                    pmid,
-                    json.dumps(analysis_data, ensure_ascii=False),
-                    json.dumps(metadata, ensure_ascii=False),
-                    datetime.now().isoformat(),
-                    source,
-                    confidence,
-                ),
+            values = (
+                pmid,
+                json.dumps(analysis_data, ensure_ascii=False),
+                json.dumps(metadata, ensure_ascii=False),
+                datetime.now().isoformat(),
+                source,
+                confidence,
             )
+            if fingerprint:
+                cursor.execute(
+                    """
+                    INSERT OR REPLACE INTO analysis_results
+                    (pmid, analysis_data, metadata, timestamp, source, confidence,
+                     fingerprint, pipeline)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                    (*values, fingerprint, pipeline),
+                )
+            else:
+                cursor.execute(
+                    """
+                    INSERT OR REPLACE INTO analysis_cache
+                    (pmid, analysis_data, metadata, timestamp, source, confidence)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                    values,
+                )
 
             conn.commit()
             duration = time.time() - start_time
@@ -218,27 +255,42 @@ class CacheManager:
             if conn:
                 self._return_connection(conn)
 
-    def get_analysis_result(self, pmid: str) -> Optional[Dict]:
-        """Retrieve analysis results from cache."""
+    def get_analysis_result(self, pmid: str, fingerprint: str = "") -> Optional[Dict]:
+        """The analysis stored under this PMID and fingerprint (returned with
+        a "fingerprint" key), or without one the PMID's analysis_cache row."""
         conn = None
         try:
             conn = self._get_connection()
             cursor = conn.cursor()
 
-            cursor.execute(
-                """
-                SELECT analysis_data, metadata, timestamp, source, confidence
-                FROM analysis_cache
-                WHERE pmid = ?
-            """,
-                (pmid,),
-            )
+            if fingerprint:
+                cursor.execute(
+                    """
+                    SELECT analysis_data, metadata, timestamp, source, confidence,
+                           pipeline
+                    FROM analysis_results
+                    WHERE pmid = ? AND fingerprint = ?
+                """,
+                    (pmid, fingerprint),
+                )
+            else:
+                cursor.execute(
+                    """
+                    SELECT analysis_data, metadata, timestamp, source, confidence,
+                           NULL
+                    FROM analysis_cache
+                    WHERE pmid = ?
+                """,
+                    (pmid,),
+                )
 
             result = cursor.fetchone()
 
             if result:
-                analysis_data, metadata, timestamp, source, confidence = result
-                return {
+                analysis_data, metadata, timestamp, source, confidence, pipeline = (
+                    result
+                )
+                row = {
                     "analysis_data": json.loads(analysis_data),
                     "metadata": json.loads(metadata),
                     "timestamp": timestamp,
@@ -246,6 +298,10 @@ class CacheManager:
                     "confidence": confidence,
                     "cached": True,
                 }
+                if fingerprint:
+                    row["fingerprint"] = fingerprint
+                    row["pipeline"] = pipeline
+                return row
 
             return None
 
@@ -658,7 +714,11 @@ class CacheManager:
             cursor = conn.cursor()
 
             # Get counts for each table
-            cursor.execute("SELECT COUNT(*) FROM analysis_cache")
+            # Papers, not rows: a paper can have several stored results.
+            cursor.execute(
+                "SELECT COUNT(*) FROM (SELECT pmid FROM analysis_cache "
+                "UNION SELECT pmid FROM analysis_results)"
+            )
             analysis_count = cursor.fetchone()[0]
 
             cursor.execute("SELECT COUNT(*) FROM metadata_cache")
@@ -670,7 +730,10 @@ class CacheManager:
             # Get recent activity
             cursor.execute(
                 """
-                SELECT COUNT(*) FROM analysis_cache
+                SELECT COUNT(*) FROM (
+                    SELECT pmid, timestamp FROM analysis_cache
+                    UNION SELECT pmid, timestamp FROM analysis_results
+                )
                 WHERE timestamp > datetime('now', '-24 hours')
             """
             )
@@ -714,7 +777,10 @@ class CacheManager:
             return 0.0
 
     def clear_old_cache(self, max_age_hours: int = 168) -> int:
-        """Clear cache entries older than specified age. Returns number of cleared entries."""
+        """Clear cache entries older than specified age. Returns number of cleared entries.
+
+        Leaves analysis_results alone: finished results don't expire, and
+        deleting one makes the next run ask the LLM again."""
         conn = None
         try:
             conn = self._get_connection()
@@ -763,7 +829,13 @@ class CacheManager:
                 cursor.execute(
                     """
                     SELECT pmid, analysis_data, metadata, timestamp, confidence
-                    FROM analysis_cache
+                    FROM (
+                        SELECT pmid, analysis_data, metadata, timestamp, confidence
+                        FROM analysis_cache
+                        UNION ALL
+                        SELECT pmid, analysis_data, metadata, timestamp, confidence
+                        FROM analysis_results
+                    )
                     WHERE analysis_data LIKE ? OR metadata LIKE ?
                     ORDER BY timestamp DESC
                 """,
@@ -786,12 +858,14 @@ class CacheManager:
                     SELECT DISTINCT pmid FROM (
                         SELECT pmid FROM analysis_cache WHERE analysis_data LIKE ? OR metadata LIKE ?
                         UNION
+                        SELECT pmid FROM analysis_results WHERE analysis_data LIKE ? OR metadata LIKE ?
+                        UNION
                         SELECT pmid FROM metadata_cache WHERE metadata LIKE ?
                         UNION
                         SELECT pmid FROM fulltext_cache WHERE fulltext LIKE ?
                     )
                 """,
-                    (f"%{query}%", f"%{query}%", f"%{query}%", f"%{query}%"),
+                    (f"%{query}%",) * 6,
                 )
 
             results = cursor.fetchall()
@@ -806,7 +880,7 @@ class CacheManager:
                 self._return_connection(conn)
 
     def delete_analysis_result(self, pmid: str) -> bool:
-        """Delete cached analysis results for a specific PMID."""
+        """Delete every cached analysis result for a specific PMID."""
         conn = None
         try:
             conn = self._get_connection()
@@ -814,6 +888,8 @@ class CacheManager:
 
             cursor.execute("DELETE FROM analysis_cache WHERE pmid = ?", (pmid,))
             deleted = cursor.rowcount > 0
+            cursor.execute("DELETE FROM analysis_results WHERE pmid = ?", (pmid,))
+            deleted = deleted or cursor.rowcount > 0
 
             conn.commit()
 
@@ -898,6 +974,8 @@ class CacheManager:
 
             cursor.execute("DELETE FROM analysis_cache")
             analysis_deleted = cursor.rowcount
+            cursor.execute("DELETE FROM analysis_results")
+            analysis_deleted += cursor.rowcount
 
             cursor.execute("DELETE FROM metadata_cache")
             metadata_deleted = cursor.rowcount

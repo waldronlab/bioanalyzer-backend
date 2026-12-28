@@ -401,6 +401,7 @@ Analyze a paper with RAG features.
 - `rerank_method` (str, optional): Re-ranking method (`keyword`, `llm`, `hybrid`)
 - `summary_length` (str, optional): Summary length (`short`, `medium`, `long`)
 - `summary_quality` (str, optional): Summary quality (`fast`, `balanced`, `high`)
+- `refresh` (bool): Analyze again instead of returning the stored result (default: `false`)
 
 **Example:**
 ```bash

@@ -159,6 +159,7 @@ class AnalysisRequestV2(BaseModel):
     pmid: str
     rag_config: Optional[RAGConfig] = None
     use_rag: bool = True  # Feature flag to enable/disable RAG
+    refresh: bool = False  # Analyse again instead of returning the stored result
 
 
 class BatchAnalysisRequestV2(BaseModel):
@@ -168,6 +169,7 @@ class BatchAnalysisRequestV2(BaseModel):
     rag_config: Optional[RAGConfig] = None
     use_rag: bool = True
     max_concurrent: int = 5
+    refresh: bool = False  # Analyse again instead of returning stored results
 
 
 class RAGStats(BaseModel):
