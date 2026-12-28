@@ -80,7 +80,7 @@ class TestVectorStoreService:
             mock_numpy.return_value = Mock()
 
             service = VectorStoreService(
-                store_type="numpy", embedding_model="gemini/text-embedding-004"
+                store_type="numpy", embedding_model="gemini/gemini-embedding-2"
             )
 
             assert service.store_type == "numpy"
@@ -99,7 +99,7 @@ class TestVectorStoreService:
 
             service = VectorStoreService(
                 store_type="qdrant",
-                embedding_model="gemini/text-embedding-004",
+                embedding_model="gemini/gemini-embedding-2",
                 qdrant_path="/tmp/qdrant",
             )
 
@@ -278,8 +278,8 @@ class TestVectorStoreService:
             mock_factory.return_value = mock_model
 
             service = VectorStoreService(
-                store_type="numpy", embedding_model="gemini/text-embedding-004"
+                store_type="numpy", embedding_model="gemini/gemini-embedding-2"
             )
 
             assert service.embedding_model == mock_model
-            assert service.embedding_model_name == "gemini/text-embedding-004"
+            assert service.embedding_model_name == "gemini/gemini-embedding-2"

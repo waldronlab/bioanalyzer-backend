@@ -129,7 +129,7 @@ def test_model_allowlist_rejects_unlisted_model(client, monkeypatch, no_backgrou
     monkeypatch.setattr(
         config,
         "URL_ANALYSIS_ALLOWED_MODELS",
-        frozenset({"gemini/gemini-2.0-flash", "gemini/text-embedding-004"}),
+        frozenset({"gemini/gemini-2.5-flash", "gemini/gemini-embedding-2"}),
     )
     response = client.post(
         "/api/v1/analyze-url",
@@ -147,7 +147,7 @@ def test_model_allowlist_accepts_listed_defaults(
     monkeypatch.setattr(
         config,
         "URL_ANALYSIS_ALLOWED_MODELS",
-        frozenset({"gemini/gemini-2.0-flash", "gemini/text-embedding-004"}),
+        frozenset({"gemini/gemini-2.5-flash", "gemini/gemini-embedding-2"}),
     )
     response = client.post("/api/v1/analyze-url", json={"url": "https://example.org"})
     assert response.status_code == 200

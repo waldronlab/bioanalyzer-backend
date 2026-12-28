@@ -3,6 +3,10 @@ from pathlib import Path
 import logging
 from typing import List, Optional
 from .credential_masking import mask_exception_message, mask_string
+from .default_models import (
+    DEFAULT_GEMINI_EMBEDDING_MODEL,
+    DEFAULT_GEMINI_LITELLM_MODEL,
+)
 from app.core.settings import get_settings
 
 try:
@@ -141,8 +145,10 @@ def _parse_optional_int_env(name: str, default: Optional[int]) -> Optional[int]:
 # LLM sampling configuration. Extraction is a classification task, so it
 # runs greedy (temperature 0.0) by default: at the old 0.7 default, 33/100
 # Condition answers changed between two otherwise identical benchmark runs.
-# LLM_SEED is forwarded only to providers that accept a seed (OpenAI,
-# Ollama, llamafile); Gemini and Anthropic ignore it. LLM_SEED=none disables.
+# Gemini 3.5 and newer (which also answer for the default gemini-2.5-flash)
+# silently ignore the temperature; there only LLM_SEED can limit changes.
+# LLM_SEED is sent to providers that accept a seed (Gemini, OpenAI, Ollama,
+# llamafile); Anthropic has none. LLM_SEED=none disables it.
 LLM_TEMPERATURE = _parse_float_env("LLM_TEMPERATURE", 0.0)
 LLM_SEED: Optional[int] = _parse_optional_int_env("LLM_SEED", 0)
 
@@ -277,11 +283,11 @@ def _optional_bool_env(name: str) -> Optional[bool]:
 REQUIRE_API_KEYS = _optional_bool_env("BIOANALYZER_REQUIRE_API_KEYS")
 
 # Models a caller may pick for /api/v1/analyze-url. Unset or empty = only the
-# endpoint's own defaults (keep in step with AnalyzeURLRequest in
+# endpoint's own defaults (also used by AnalyzeURLRequest in
 # app/api/routers/study_analysis.py); "*" = any model LiteLLM can reach with
 # this server's keys. Internally an empty set means "any".
-URL_ANALYSIS_DEFAULT_LLM_MODEL = "gemini/gemini-2.0-flash"
-URL_ANALYSIS_DEFAULT_EMBEDDING_MODEL = "gemini/text-embedding-004"
+URL_ANALYSIS_DEFAULT_LLM_MODEL = DEFAULT_GEMINI_LITELLM_MODEL
+URL_ANALYSIS_DEFAULT_EMBEDDING_MODEL = DEFAULT_GEMINI_EMBEDDING_MODEL
 
 
 def _url_analysis_allowed_models() -> frozenset:

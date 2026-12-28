@@ -84,7 +84,7 @@ class TestProviderCapabilities:
     """Uses LiteLLM's own get_supported_openai_params, so these assertions
     also document what the pinned LiteLLM release reports per provider."""
 
-    def test_gemini_json_mode_but_no_seed(self):
+    def test_gemini_json_mode_but_litellm_lists_no_seed(self):
         mgr = LLMProviderManager(provider="gemini", model="gemini-2.5-flash")
         assert mgr.supports_json_mode() is True
         assert mgr.supports_seed() is False
@@ -140,7 +140,7 @@ class TestChatSampling:
         await mgr.chat([{"role": "user", "content": "hi"}], temperature=0.3)
         assert capture_completion.call_args.kwargs["temperature"] == 0.3
 
-    async def test_gemini_gets_response_format_but_no_seed(
+    async def test_gemini_gets_response_format_and_an_allowed_seed(
         self, capture_completion, monkeypatch
     ):
         monkeypatch.setattr(config, "LLM_SEED", 0)
@@ -148,7 +148,9 @@ class TestChatSampling:
         await mgr.chat([{"role": "user", "content": "hi"}], json_mode=True)
         kwargs = capture_completion.call_args.kwargs
         assert kwargs["response_format"] == {"type": "json_object"}
-        assert "seed" not in kwargs
+        # Without allowed_openai_params LiteLLM drops the seed for Gemini.
+        assert kwargs["seed"] == 0
+        assert kwargs["allowed_openai_params"] == ["seed"]
 
     async def test_openai_gets_seed_and_response_format(
         self, capture_completion, monkeypatch
@@ -159,6 +161,9 @@ class TestChatSampling:
         kwargs = capture_completion.call_args.kwargs
         assert kwargs["seed"] == 0
         assert kwargs["response_format"] == {"type": "json_object"}
+        assert "allowed_openai_params" not in kwargs
+        assert "extra_body" not in kwargs
+        assert "logger_fn" not in kwargs
 
     async def test_anthropic_gets_neither(self, capture_completion, monkeypatch):
         monkeypatch.setattr(config, "LLM_SEED", 0)
@@ -167,6 +172,7 @@ class TestChatSampling:
         kwargs = capture_completion.call_args.kwargs
         assert "seed" not in kwargs
         assert "response_format" not in kwargs
+        assert "extra_body" not in kwargs
         assert kwargs["temperature"] == 0.0
 
     async def test_json_mode_off_by_default(self, capture_completion):

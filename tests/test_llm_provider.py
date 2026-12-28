@@ -24,13 +24,13 @@ class TestGeminiModelPrefixNormalization:
         assert mgr.model == "gemini/gemini-2.5-flash"
 
     def test_leaves_already_correct_gemini_prefix_untouched(self):
-        mgr = LLMProviderManager(provider="gemini", model="gemini/gemini-2.0-flash")
-        assert mgr.model == "gemini/gemini-2.0-flash"
+        mgr = LLMProviderManager(provider="gemini", model="gemini/gemini-2.5-flash")
+        assert mgr.model == "gemini/gemini-2.5-flash"
 
     def test_bare_model_name_gets_gemini_prefix(self):
-        mgr = LLMProviderManager(provider="gemini", model="gemini-2.0-flash")
-        assert mgr.model == "gemini/gemini-2.0-flash"
+        mgr = LLMProviderManager(provider="gemini", model="gemini-2.5-flash")
+        assert mgr.model == "gemini/gemini-2.5-flash"
 
     def test_default_model_is_used_when_none_given(self):
         mgr = LLMProviderManager(provider="gemini", model=None)
-        assert mgr.model == "gemini/gemini-2.0-flash"
+        assert mgr.model == "gemini/gemini-2.5-flash"

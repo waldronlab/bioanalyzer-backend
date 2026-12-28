@@ -107,7 +107,7 @@ class TestChunkReRanker:
             reranker = ChunkReRanker(
                 rerank_method="llm",
                 llm_provider="gemini",
-                llm_model="gemini/gemini-2.0-flash",
+                llm_model="gemini/gemini-2.5-flash",
             )
             assert reranker.rerank_method == "llm"
             assert reranker.llm_manager is not None

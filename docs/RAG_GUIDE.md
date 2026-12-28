@@ -72,7 +72,7 @@ from app.services.advanced_rag import AdvancedRAGService
 
 rag_service = AdvancedRAGService(
     summary_provider="gemini",  # LLM provider for summarization
-    summary_model="gemini/gemini-2.0-flash",  # Model for summarization
+    summary_model="gemini/gemini-2.5-flash",  # Model for summarization
     rerank_method="hybrid",  # Re-ranking method
     cache_dir=None  # Cache directory (optional)
 )
@@ -112,7 +112,7 @@ from app.services.chunk_reranking import ChunkReRanker
 reranker = ChunkReRanker(
     rerank_method="hybrid",
     llm_provider="gemini",
-    llm_model="gemini/gemini-2.0-flash"
+    llm_model="gemini/gemini-2.5-flash"
 )
 ```
 
@@ -141,7 +141,7 @@ config = SummarizationConfig(
 
 service = ContextualSummarizationService(
     summary_llm_provider="gemini",
-    summary_llm_model="gemini/gemini-2.0-flash",
+    summary_llm_model="gemini/gemini-2.5-flash",
     config=config
 )
 ```
@@ -155,7 +155,7 @@ Configure RAG features using environment variables:
 ```bash
 # RAG Configuration
 export RAG_SUMMARY_PROVIDER="gemini"           # LLM provider for summarization
-export RAG_SUMMARY_MODEL="gemini/gemini-2.0-flash"  # Model for summarization
+export RAG_SUMMARY_MODEL="gemini/gemini-2.5-flash"  # Model for summarization
 export RAG_SUMMARY_LENGTH="medium"             # short, medium, long
 export RAG_SUMMARY_QUALITY="balanced"           # fast, balanced, high
 export RAG_RERANK_METHOD="hybrid"              # keyword, llm, hybrid
@@ -163,6 +163,10 @@ export RAG_USE_SUMMARY_CACHE="true"            # Enable summary caching
 export RAG_MAX_SUMMARY_KEY_POINTS="5"          # Max key points per summary
 export RAG_TOP_K_CHUNKS="10"                   # Number of top chunks to use
 ```
+
+According to [Google's deprecations page](https://ai.google.dev/gemini-api/docs/deprecations),
+requests for `gemini-2.5-flash` are answered by `gemini-3.5-flash-lite` since
+2026-12-01.
 
 ### Settings File
 
@@ -177,7 +181,7 @@ Use the settings system for comprehensive configuration:
     "summary_length": "medium",
     "summary_quality": "balanced",
     "summary_provider": "gemini",
-    "summary_model": "gemini/gemini-2.0-flash",
+    "summary_model": "gemini/gemini-2.5-flash",
     "use_cache": true,
     "max_summary_key_points": 5
   }
@@ -273,7 +277,7 @@ async def analyze_with_custom_rag():
         "summary_length": "long",
         "summary_quality": "high",
         "summary_provider": "gemini",
-        "summary_model": "gemini/gemini-2.0-flash",
+        "summary_model": "gemini/gemini-2.5-flash",
         "use_cache": True
     }
     
@@ -298,7 +302,7 @@ async def use_rag_service():
     # Initialize RAG service
     rag_service = AdvancedRAGService(
         summary_provider="gemini",
-        summary_model="gemini/gemini-2.0-flash",
+        summary_model="gemini/gemini-2.5-flash",
         rerank_method="hybrid"
     )
     
@@ -349,7 +353,7 @@ curl -X POST "http://localhost:8000/api/v2/analyze" \
       "summary_length": "long",
       "summary_quality": "high",
       "summary_provider": "gemini",
-      "summary_model": "gemini/gemini-2.0-flash",
+      "summary_model": "gemini/gemini-2.5-flash",
       "use_cache": true
     }
   }'
@@ -424,7 +428,7 @@ Analyze a paper with custom RAG configuration.
     "summary_length": "medium",
     "summary_quality": "balanced",
     "summary_provider": "gemini",
-    "summary_model": "gemini/gemini-2.0-flash",
+    "summary_model": "gemini/gemini-2.5-flash",
     "use_cache": true
   }
 }
@@ -500,7 +504,7 @@ Get current RAG configuration.
     "summary_length": "medium",
     "summary_quality": "balanced",
     "summary_provider": "gemini",
-    "summary_model": "gemini/gemini-2.0-flash",
+    "summary_model": "gemini/gemini-2.5-flash",
     "use_cache": true
   },
   "available_rerank_methods": ["keyword", "llm", "hybrid"],

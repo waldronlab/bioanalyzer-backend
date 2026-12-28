@@ -64,7 +64,7 @@ async def test_fallback_to_gemini_forwards_json_mode(qa, monkeypatch):
     recorded = {}
 
     class FakeGeminiQA:
-        def __init__(self, api_key=None):
+        def __init__(self, api_key=None, model=None):
             recorded["api_key"] = api_key
 
         async def chat(self, prompt, *, json_mode=False):

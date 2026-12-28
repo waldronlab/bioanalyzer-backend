@@ -301,6 +301,10 @@ Paper-QA extraction) for an arbitrary paper URL instead of a PMID. This is a
 background job on the server side — the CLI submits it, then polls
 `/api/v1/analysis-status/{job_id}` until it completes or times out.
 
+The default model is `gemini-2.5-flash`. According to
+[Google's deprecations page](https://ai.google.dev/gemini-api/docs/deprecations),
+requests for that name are answered by `gemini-3.5-flash-lite` since 2026-12-01.
+
 ```text
 BioAnalyzer analyze-url [URL ...] [--file/-f FILE]
                          [--embedding-model MODEL] [--llm-model MODEL]
@@ -309,7 +313,7 @@ BioAnalyzer analyze-url [URL ...] [--file/-f FILE]
 ```
 
 ```bash
-# One URL, default models (gemini/text-embedding-004 + gemini/gemini-2.0-flash)
+# One URL, default models (gemini/gemini-embedding-2 + gemini/gemini-2.5-flash)
 $ BioAnalyzer analyze-url https://www.ncbi.nlm.nih.gov/pmc/articles/PMC4315977/
 [1/1] https://www.ncbi.nlm.nih.gov/pmc/articles/PMC4315977/
 🆔 Job ID: 3f1c2b8a-...
@@ -414,7 +418,7 @@ BioAnalyzer Settings
 ============================================================
 Version: 1.0  |  Env: development
 🔌 API  timeout=180s  analysis=300s  gemini=60s  max_req=10
-🤖 LLM  provider=gemini  model=gemini-2.0-flash
+🤖 LLM  provider=gemini  model=gemini-2.5-flash
 📚 RAG  enabled=True  top_k=10  rerank=hybrid  cache=True
 💾 Cache  enabled=True  ttl=24h  max=1000  dir=cache
 📝 Log  level=INFO  dir=logs

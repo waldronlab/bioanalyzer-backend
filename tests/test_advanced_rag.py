@@ -68,7 +68,7 @@ def rag_service(temp_cache_dir, mock_llm_provider):
 
         service = AdvancedRAGService(
             summary_provider="gemini",
-            summary_model="gemini/gemini-2.0-flash",
+            summary_model="gemini/gemini-2.5-flash",
             rerank_method="hybrid",
             cache_dir=str(temp_cache_dir),
         )

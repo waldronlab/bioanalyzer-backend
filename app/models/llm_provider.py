@@ -1,10 +1,13 @@
 """LLM provider abstraction layer using LiteLLM for multiple providers."""
 
+import json
 import os
 import logging
-from typing import Optional, Dict, List, Any, Tuple
+import re
+from typing import Optional, Dict, List, Any, Set, Tuple
 from enum import Enum
 from app.utils.credential_masking import mask_exception_message, mask_string
+from app.utils.default_models import DEFAULT_GEMINI_LITELLM_MODEL
 
 logger = logging.getLogger(__name__)
 
@@ -28,13 +31,28 @@ class LLMProvider(str, Enum):
     LLAMAFILE = "llamafile"
 
 
+# "Think as little as possible", in the form each Gemini model documents. Sent
+# explicitly, so a changed default at Google cannot change our results. Models
+# not listed keep their own default.
+# gemini-2.5-flash is answered by gemini-3.5-flash-lite (see default_models.py).
+# The budget form is the one documented for both: 2.5 models reject
+# thinkingLevel, and gemini-3.5-flash-lite accepts thinkingBudget 0 (live check
+# 2026-12-28). Never send both.
+_LEAST_THINKING: Dict[str, Dict[str, Any]] = {
+    "gemini/gemini-2.5-flash": {"thinkingBudget": 0},
+    "gemini/gemini-2.5-flash-lite": {"thinkingBudget": 0},
+    "gemini/gemini-3.1-flash-lite": {"thinkingLevel": "minimal"},
+    "gemini/gemini-3.5-flash-lite": {"thinkingLevel": "minimal"},
+}
+
+
 class LLMProviderManager:
     """Manages LLM provider configuration and provides unified interface."""
 
     DEFAULT_MODELS = {
         LLMProvider.OPENAI: "gpt-4o",
         LLMProvider.ANTHROPIC: "claude-3-5-sonnet-20241022",
-        LLMProvider.GEMINI: "gemini/gemini-2.0-flash",
+        LLMProvider.GEMINI: DEFAULT_GEMINI_LITELLM_MODEL,
         LLMProvider.OLLAMA: "ollama/llama3",
         LLMProvider.LLAMAFILE: "llamafile/llama-3.2-3b",
     }
@@ -86,6 +104,7 @@ class LLMProviderManager:
         ):
             self.model = f"ollama/{self.model}"
 
+        self._logged_versions: Set[str] = set()
         self._validate_provider_config()
         self._configure_litellm()
 
@@ -175,9 +194,9 @@ class LLMProviderManager:
         return self._supported_params_cache
 
     def supports_seed(self) -> bool:
-        """True when the provider honours a ``seed`` (OpenAI, Ollama,
-        llamafile). Gemini and Anthropic do not; sending it would be
-        rejected unless dropped."""
+        """True when LiteLLM forwards a ``seed`` to the provider (OpenAI,
+        Ollama, llamafile). Anthropic has none. Gemini has one, but LiteLLM
+        does not forward it; see _gemini_kwargs()."""
         params = self._supported_params()
         return bool(params) and "seed" in params
 
@@ -222,6 +241,59 @@ class LLMProviderManager:
             kwargs["response_format"] = {"type": "json_object"}
         return kwargs
 
+    def _gemini_kwargs(
+        self, seed: Optional[int] = None, reasoning_effort: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Extra LiteLLM kwargs that make Gemini answers repeatable; {} for
+        other providers.
+
+        With drop_params, LiteLLM silently drops what it does not list for a
+        model: always Gemini's ``seed``, unless ``allowed_openai_params`` names
+        it, and ``reasoning_effort`` for models missing from its (possibly
+        bundled, older) model list. So the thinking setting goes through
+        ``extra_body``, which is merged into the request as is.
+        """
+        if self.provider != LLMProvider.GEMINI:
+            return {}
+        from app.utils.config import LLM_SEED
+
+        if seed is None:
+            seed = LLM_SEED
+        kwargs: Dict[str, Any] = {}
+        if seed is not None:
+            kwargs["seed"] = int(seed)
+            kwargs["allowed_openai_params"] = ["seed"]
+        # A caller that asks for more thinking gets LiteLLM's own setting.
+        if self.model in _LEAST_THINKING and reasoning_effort not in (
+            "low",
+            "medium",
+            "high",
+        ):
+            thinking = dict(_LEAST_THINKING[self.model])
+            kwargs["extra_body"] = {"generationConfig": {"thinkingConfig": thinking}}
+        return kwargs
+
+    def _answering_model(self, raw_response: Any) -> Optional[str]:
+        """The model Gemini says answered (``modelVersion``), or None.
+
+        Google routes requests for retired models to other models without an
+        error, so a different name is logged (once per model).
+        """
+        try:
+            version = json.loads(raw_response).get("modelVersion")
+        except (AttributeError, TypeError, ValueError):
+            return None
+        if not isinstance(version, str) or not version:
+            return None
+        requested = self.model.split("/")[-1]
+        # "gemini-x-001" is a numbered release of gemini-x, not another model.
+        if version not in self._logged_versions and not re.fullmatch(
+            re.escape(requested) + r"(-\d+)?", version
+        ):
+            self._logged_versions.add(version)
+            logger.warning("Asked Gemini for %s but %s answered", requested, version)
+        return version
+
     async def chat(
         self,
         messages: List[Dict[str, str]],
@@ -234,6 +306,9 @@ class LLMProviderManager:
     ) -> Dict[str, Any]:
         """
         Send a chat completion request using LiteLLM.
+
+        In the reply, 'model' is the model asked for and 'model_version' the
+        one Gemini says answered (None for other providers).
 
         Args:
             messages: List of message dicts with 'role' and 'content' keys
@@ -258,6 +333,15 @@ class LLMProviderManager:
             temperature=temperature, seed=seed, json_mode=json_mode
         )
 
+        extra = self._gemini_kwargs(seed, sampling.get("reasoning_effort"))
+        raw_responses: List[Any] = []
+        if self.provider == LLMProvider.GEMINI:
+            # LiteLLM's response repeats the requested model name; only the
+            # raw reply names the model that answered.
+            extra["logger_fn"] = lambda call: raw_responses.append(
+                call.get("original_response")
+            )
+
         try:
             response = await asyncio.wait_for(
                 litellm.acompletion(
@@ -268,7 +352,7 @@ class LLMProviderManager:
                     # is stale, let LiteLLM drop what it can't forward
                     # instead of failing the whole extraction.
                     drop_params=True,
-                    **sampling,
+                    **{**sampling, **extra},
                 ),
                 timeout=timeout,
             )
@@ -283,6 +367,9 @@ class LLMProviderManager:
                 "text": text,
                 "confidence": confidence,
                 "model": self.model,
+                "model_version": self._answering_model(
+                    raw_responses[-1] if raw_responses else None
+                ),
                 "provider": self.provider.value,
             }
         except asyncio.TimeoutError:
@@ -346,7 +433,7 @@ class LLMProviderManager:
             "claude-3-opus",
             "claude-3-sonnet",
             "claude-3-5-sonnet",
-            "gemini/gemini-2.0-flash",
+            DEFAULT_GEMINI_LITELLM_MODEL,
             "gemini/gemini-pro-vision",
         ]
 
@@ -366,6 +453,7 @@ class LLMProviderManager:
                             ],
                         }
                     ],
+                    **self._gemini_kwargs(),
                 ),
                 timeout=timeout,
             )

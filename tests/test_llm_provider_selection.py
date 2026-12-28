@@ -190,9 +190,9 @@ class TestDescribeActiveModel:
 
         monkeypatch.setattr(
             "app.services.bugsigdb_analyzer.get_unified_qa",
-            lambda: self._fake_qa(LLMProvider.GEMINI, "gemini/gemini-2.0-flash"),
+            lambda: self._fake_qa(LLMProvider.GEMINI, "gemini/gemini-2.5-flash"),
         )
-        assert describe_active_model() == "gemini/gemini-2.0-flash"
+        assert describe_active_model() == "gemini/gemini-2.5-flash"
 
     def test_falls_back_to_the_gemini_qa_model(self, monkeypatch):
         from app.services.bugsigdb_analyzer.singletons import describe_active_model

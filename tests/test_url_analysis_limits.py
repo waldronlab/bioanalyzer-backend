@@ -276,8 +276,8 @@ async def _run_job(url, job_id="job-x"):
     await process_url_analysis(
         job_id=job_id,
         url=url,
-        embedding_model="gemini/text-embedding-004",
-        llm_model="gemini/gemini-2.0-flash",
+        embedding_model="gemini/gemini-embedding-2",
+        llm_model="gemini/gemini-2.5-flash",
     )
     return study_analysis.job_store[job_id]
 
@@ -429,10 +429,10 @@ def test_stored_jobs_are_capped_oldest_finished_first(
 @pytest.mark.parametrize(
     "value, expected",
     [
-        (None, {"gemini/gemini-2.0-flash", "gemini/text-embedding-004"}),
-        ("", {"gemini/gemini-2.0-flash", "gemini/text-embedding-004"}),
+        (None, {"gemini/gemini-2.5-flash", "gemini/gemini-embedding-2"}),
+        ("", {"gemini/gemini-2.5-flash", "gemini/gemini-embedding-2"}),
         ("*", set()),  # empty set = any model
-        ("openai/gpt-4o-mini, gemini/text-embedding-004", None),
+        ("openai/gpt-4o-mini, gemini/gemini-embedding-2", None),
     ],
 )
 def test_allowed_models_setting(monkeypatch, value, expected):
@@ -442,7 +442,7 @@ def test_allowed_models_setting(monkeypatch, value, expected):
         monkeypatch.setenv("URL_ANALYSIS_ALLOWED_MODELS", value)
     allowed = config._url_analysis_allowed_models()
     if expected is None:
-        assert allowed == {"openai/gpt-4o-mini", "gemini/text-embedding-004"}
+        assert allowed == {"openai/gpt-4o-mini", "gemini/gemini-embedding-2"}
     else:
         assert allowed == expected
 

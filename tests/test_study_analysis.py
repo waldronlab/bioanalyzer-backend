@@ -204,8 +204,8 @@ async def test_process_url_analysis_happy_path(monkeypatch, study_result):
     await process_url_analysis(
         job_id=job_id,
         url="https://example.org/paper",
-        embedding_model="gemini/text-embedding-004",
-        llm_model="gemini/gemini-2.0-flash",
+        embedding_model="gemini/gemini-embedding-2",
+        llm_model="gemini/gemini-2.5-flash",
     )
 
     job = study_analysis.job_store[job_id]
@@ -242,8 +242,8 @@ async def test_process_url_analysis_failure_masks_credentials_in_job_error(
     await process_url_analysis(
         job_id=job_id,
         url="https://example.org/paper",
-        embedding_model="gemini/text-embedding-004",
-        llm_model="gemini/gemini-2.0-flash",
+        embedding_model="gemini/gemini-embedding-2",
+        llm_model="gemini/gemini-2.5-flash",
     )
 
     job = study_analysis.job_store[job_id]
@@ -298,8 +298,8 @@ async def test_process_url_analysis_updates_progress_through_steps(
     await process_url_analysis(
         job_id=job_id,
         url="https://example.org/paper",
-        embedding_model="gemini/text-embedding-004",
-        llm_model="gemini/gemini-2.0-flash",
+        embedding_model="gemini/gemini-embedding-2",
+        llm_model="gemini/gemini-2.5-flash",
     )
 
     assert progress_snapshots == ["Step 1/7: Scraping URL"]

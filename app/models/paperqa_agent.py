@@ -22,6 +22,10 @@ except ImportError as e:
     logging.warning("Paper-QA not available: %s", mask_exception_message(e))
 
 from app.utils.config import GEMINI_TIMEOUT
+from app.utils.default_models import (
+    DEFAULT_GEMINI_EMBEDDING_MODEL,
+    DEFAULT_GEMINI_LITELLM_MODEL,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +36,7 @@ class PaperQAAgent:
     def __init__(
         self,
         api_key: Optional[str] = None,
-        model: str = "gemini/gemini-2.0-flash",
+        model: str = DEFAULT_GEMINI_LITELLM_MODEL,
         paper_directory: Optional[Path] = None,
     ):
         """Initialize Paper-QA agent."""
@@ -61,7 +65,7 @@ class PaperQAAgent:
                 agent_type="simple",
             ),
             paper_directory=str(self.paper_directory),
-            embedding="gemini/text-embedding-004" if self.api_key else None,
+            embedding=DEFAULT_GEMINI_EMBEDDING_MODEL if self.api_key else None,
         )
 
         # Set API key in environment for litellm

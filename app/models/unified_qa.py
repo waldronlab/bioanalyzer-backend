@@ -13,6 +13,10 @@ from app.utils.config import (
     LLM_TEMPERATURE,
 )
 from app.utils.credential_masking import mask_exception_message
+from app.utils.default_models import (
+    DEFAULT_GEMINI_MODEL,
+    gemini_model_id,
+)
 
 # Try to import LiteLLM provider manager first
 try:
@@ -82,6 +86,8 @@ class UnifiedQA:
 
         self.provider = provider
         self.model = model
+        # The Gemini-only backends below answer with the configured model too.
+        self._gemini_model = gemini_model_id(model or DEFAULT_GEMINI_MODEL)
         # PaperQAAgent is Gemini-backed, so it must not take over chat() when
         # the configured provider is something else.
         self.use_paperqa = (
@@ -105,7 +111,9 @@ class UnifiedQA:
         # Prefer Paper-QA first when explicitly enabled.
         if self.use_paperqa and api_key_candidate:
             try:
-                self.qa_system = PaperQAAgent(api_key=api_key_candidate)
+                self.qa_system = PaperQAAgent(
+                    api_key=api_key_candidate, model=f"gemini/{self._gemini_model}"
+                )
                 logger.info(
                     "UnifiedQA: PaperQAAgent initialized successfully (primary)."
                 )
@@ -132,15 +140,15 @@ class UnifiedQA:
                 self.llm_manager = None
 
         if self.qa_system is None:
-            # GeminiQA is Gemini-only: build it when Gemini is what was asked
-            # for, or as a last resort when no LiteLLM manager is available.
-            if api_key_candidate and (
-                provider in (None, "gemini") or self.llm_manager is None
-            ):
+            # GeminiQA is Gemini-only: build it only when Gemini is what was
+            # asked for, never in place of another provider's model.
+            if api_key_candidate and provider in (None, "gemini"):
                 try:
                     from .gemini_qa import GeminiQA
 
-                    self.qa_system = GeminiQA(api_key=api_key_candidate)
+                    self.qa_system = GeminiQA(
+                        api_key=api_key_candidate, model=self._gemini_model
+                    )
                     logger.info("UnifiedQA: GeminiQA initialized successfully.")
                 except Exception as e:
                     logger.error(
@@ -250,7 +258,7 @@ class UnifiedQA:
                     "confidence": 0.0,
                 }
 
-            gemini_qa = GeminiQA(api_key=api_key)
+            gemini_qa = GeminiQA(api_key=api_key, model=self._gemini_model)
             response = await gemini_qa.chat(prompt, json_mode=json_mode)
             logger.info("Fallback to GeminiQA successful")
             return response
@@ -391,7 +399,7 @@ class UnifiedQA:
                 # Use Paper-QA's litellm integration with an explicit timeout
                 import litellm
 
-                model_name = model or "gemini/gemini-2.0-flash"
+                model_name = model or f"gemini/{self._gemini_model}"
 
                 try:
                     response = await asyncio.wait_for(
@@ -445,7 +453,7 @@ class UnifiedQA:
             image_data = base64.b64decode(data)
             image = Image.open(BytesIO(image_data))
 
-            vision_model_name = model or "gemini-2.0-flash"
+            vision_model_name = model or self._gemini_model
             vision_model = genai.GenerativeModel(vision_model_name)
 
             async def _generate():

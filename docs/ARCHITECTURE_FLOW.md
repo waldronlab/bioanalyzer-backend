@@ -251,8 +251,8 @@ sequenceDiagram
 **CLI Command (Sample URL):**
 ```bash
 BioAnalyzer analyze-url https://journals.org/study-001 \
-  --embedding-model gemini/text-embedding-004 \
-  --llm-model gemini/gemini-2.0-flash \
+  --embedding-model gemini/gemini-embedding-2 \
+  --llm-model gemini/gemini-2.5-flash \
   --format table
 ```
 
@@ -378,7 +378,7 @@ curl -X POST http://localhost:8000/api/v1/analyze-url \
     `store_type="numpy"` - Qdrant is not actually used by the URL workflow
     today, despite being a real, working code path.
 - **Embeddings:**
-  - Gemini: `text-embedding-004`
+  - Gemini: `gemini-embedding-2`
   - OLLAMA: `nomic-embed-text`
   - SentenceTransformer: `all-MiniLM-L6-v2`
 
@@ -740,7 +740,7 @@ POST /api/v1/analyze-url
 Body: {
   "url": "https://study-url.com",
   "embedding_model": "ollama/nomic-embed-text",
-  "llm_model": "gemini/gemini-2.0-flash"
+  "llm_model": "gemini/gemini-2.5-flash"
 }
 
 # Check analysis status

@@ -56,7 +56,7 @@ def summarization_service(temp_cache_dir, mock_llm_provider):
         mock_manager.return_value = mock_llm_provider
         service = ContextualSummarizationService(
             summary_llm_provider="gemini",
-            summary_llm_model="gemini/gemini-2.0-flash",
+            summary_llm_model="gemini/gemini-2.5-flash",
             cache_dir=str(temp_cache_dir),
             config=SummarizationConfig(
                 summary_length="medium",

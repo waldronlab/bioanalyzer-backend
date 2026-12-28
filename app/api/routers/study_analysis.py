@@ -120,8 +120,8 @@ class AnalyzeURLRequest(BaseModel):
     """Request to analyze a URL."""
 
     url: HttpUrl
-    embedding_model: Optional[str] = "gemini/text-embedding-004"
-    llm_model: Optional[str] = "gemini/gemini-2.0-flash"
+    embedding_model: Optional[str] = app_config.URL_ANALYSIS_DEFAULT_EMBEDDING_MODEL
+    llm_model: Optional[str] = app_config.URL_ANALYSIS_DEFAULT_LLM_MODEL
 
 
 class JobStatus(BaseModel):

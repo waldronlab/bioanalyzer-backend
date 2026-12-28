@@ -15,6 +15,8 @@ except Exception:  # pragma: no cover - handled via runtime fallback
 
 from paperqa.types import Text
 
+from app.utils.default_models import DEFAULT_GEMINI_EMBEDDING_MODEL
+
 logger = logging.getLogger(__name__)
 
 
@@ -65,7 +67,7 @@ class VectorStoreService:
         store_type: str = "numpy",
         collection_name: str = "bioanalyzer_studies",
         qdrant_path: Optional[str] = None,
-        embedding_model: str = "gemini/text-embedding-004",
+        embedding_model: str = DEFAULT_GEMINI_EMBEDDING_MODEL,
     ):
         """Initialize vector store service."""
         self.store_type = store_type.lower()

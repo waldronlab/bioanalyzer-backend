@@ -15,17 +15,18 @@ from app.models.gemini_response_parsing import (
 )
 from app.utils.config import GEMINI_TIMEOUT, LLM_TEMPERATURE
 from app.utils.credential_masking import mask_string, mask_exception_message
+from app.utils.default_models import DEFAULT_GEMINI_MODEL, gemini_model_id
 import asyncio
 import time
 
 logger = logging.getLogger(__name__)
 
-# The extraction JSON (five fields, each with a value, status, confidence
-# and a reason) does not fit the 300-token budget the conversational chat
-# path uses; a truncated object is unparseable and silently degrades to the
-# regex heuristic.
-_CHAT_MAX_OUTPUT_TOKENS = 300
-_JSON_MAX_OUTPUT_TOKENS = 1024
+# Thinking tokens count towards these caps, so they only stop a runaway reply.
+# Tight ones (300 and 1024 before) can be used up by thinking alone, and a
+# truncated JSON object is unparseable and silently degrades to the regex
+# heuristic. The LiteLLM path sends no cap.
+_CHAT_MAX_OUTPUT_TOKENS = 4096
+_JSON_MAX_OUTPUT_TOKENS = 8192
 
 
 def _chat_generation_config(json_mode: bool = False):
@@ -45,17 +46,27 @@ def _chat_generation_config(json_mode: bool = False):
     return genai.types.GenerationConfig(**kwargs)
 
 
+def _configured_gemini_model() -> str:
+    """LLM_MODEL/DEFAULT_MODEL when Gemini is the configured provider."""
+    from app.models.llm_provider import resolve_provider_and_model
+
+    provider, model = resolve_provider_and_model()
+    return model if provider == "gemini" and model else DEFAULT_GEMINI_MODEL
+
+
 class GeminiQA:
     """QA system using Gemini API for biomedical paper analysis."""
 
     def __init__(
         self,
         api_key: Optional[str] = None,
-        model: str = "gemini-2.5-flash",
+        model: Optional[str] = None,
         results_dir: Optional[Path] = None,
     ):
         self.api_key = api_key or os.getenv("GEMINI_API_KEY", "")
-        self.model = model
+        # Without an explicit model, use the configured one: this class is a
+        # fallback, and must not answer with a different model.
+        self.model = gemini_model_id(model or _configured_gemini_model())
         logger.info(f"Initializing GeminiQA with model: {self.model}")
         self.results_dir = results_dir or Path("results")
         self.results_dir.mkdir(parents=True, exist_ok=True)
@@ -714,12 +725,14 @@ Please provide a detailed analysis in the following structured format:
                 ),
                 timeout=GEMINI_TIMEOUT,
             )
-            # Handle safety filter responses
+            # 2 is MAX_TOKENS. A safety block (3) has no text, so response.text
+            # raises and is reported below.
             if response.candidates and response.candidates[0].finish_reason == 2:
-                logger.warning("Response blocked by safety filters, using fallback")
+                logger.warning("Gemini reply cut off at the output token limit")
                 return {
-                    "text": "I apologize, but I cannot process this request due to safety filters. Please try rephrasing your question.",
+                    "text": "[Error: Reply cut off at the output token limit]",
                     "confidence": 0.0,
+                    "error": "max_tokens",
                 }
 
             reply = response.text.strip() if response.text else "No response generated"

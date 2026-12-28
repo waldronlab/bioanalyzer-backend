@@ -238,7 +238,7 @@ async def test_provider_manager_refuses_internal_url_without_calling_litellm(
     acompletion = AsyncMock()
     monkeypatch.setattr(llm_provider.litellm, "acompletion", acompletion)
     manager = llm_provider.LLMProviderManager.__new__(llm_provider.LLMProviderManager)
-    manager.model = "gemini/gemini-2.0-flash"
+    manager.model = "gemini/gemini-2.5-flash"
     result = await manager.analyze_image(
         image_url="http://169.254.169.254/latest/", prompt="describe"
     )

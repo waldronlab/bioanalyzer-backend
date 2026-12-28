@@ -52,6 +52,10 @@ from app.models.extraction_schemas import (
     StudyAnalysisResult,
 )
 from app.utils.credential_masking import mask_exception_message
+from app.utils.default_models import (
+    DEFAULT_GEMINI_EMBEDDING_MODEL,
+    DEFAULT_GEMINI_LITELLM_MODEL,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -247,8 +251,8 @@ class AgentOrchestrator:
 
     def __init__(
         self,
-        llm_model: str = "gemini/gemini-2.0-flash",
-        embedding_model: str = "gemini/text-embedding-004",
+        llm_model: str = DEFAULT_GEMINI_LITELLM_MODEL,
+        embedding_model: str = DEFAULT_GEMINI_EMBEDDING_MODEL,
     ) -> None:
         if not PAPERQA_AGENT_API_AVAILABLE:
             raise RuntimeError(

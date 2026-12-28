@@ -328,8 +328,8 @@ def orchestrator():
     if not PAPERQA_AGENT_API_AVAILABLE:
         pytest.skip(_SKIP_REASON)
     return AgentOrchestrator(
-        llm_model="gemini/gemini-2.0-flash",
-        embedding_model="gemini/text-embedding-004",
+        llm_model="gemini/gemini-2.5-flash",
+        embedding_model="gemini/gemini-embedding-2",
     )
 
 

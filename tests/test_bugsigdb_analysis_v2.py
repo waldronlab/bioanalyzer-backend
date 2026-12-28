@@ -38,7 +38,7 @@ def _mock_result(pmid="12345678", in_bugsigdb=True):
         "curation_summary": "Looks curatable.",
         "analysis_timestamp": "2024-01-01T00:00:00",
         "processing_time": 1.23,
-        "model_used": "gemini-2.0-flash",
+        "model_used": "gemini-2.5-flash",
         "rag_enabled": True,
         "rag_stats": None,
         "rag_config_used": None,
