@@ -1,8 +1,10 @@
 import csv
 import io
 
+import pytest
+
 from scripts.cli import BioAnalyzerCLI
-from scripts.cli_rendering import render_results
+from scripts.cli_rendering import render_results, render_retrieval
 
 
 def test_curator_desk_csv_header_and_core_fields():
@@ -325,3 +327,47 @@ def test_format_detailed_csv_is_the_separate_status_inclusive_export():
     assert row["Host Species Status"] == "PRESENT"
     assert row["Sequencing Type"] == "16S"
     assert detailed != render_results(results, "csv")
+
+
+# curator-desk reads this file from another repository: the exact order is the
+# contract, and tests that read rows by name do not notice a swap.
+CURATOR_DESK_HEADER = (
+    "PMID,Year,Title,Journal,"
+    "Host Species,Host Species Ontology ID,Host Species Ontology Candidates,"
+    "Body Site,Body Site Ontology ID,Body Site Ontology Candidates,"
+    "Condition,Condition Ontology ID,Condition Ontology Candidates,"
+    "Sample Size,Sequencing Type,Differential Abundance,In bsgdb,"
+    "Host Species Mapping Tier,Body Site Mapping Tier,Condition Mapping Tier"
+)
+
+
+def test_curator_desk_csv_header_is_exactly_the_contract():
+    text = render_results([], "curator_desk_csv")
+    assert text.splitlines() == [CURATOR_DESK_HEADER]
+
+
+@pytest.mark.parametrize(
+    "value",
+    ['=HYPERLINK("http://evil.invalid","x")', "+1+1", "-1+1", "@SUM(A1)", " =1+1"],
+)
+@pytest.mark.parametrize("fmt", ["curator_desk_csv", "detailed_csv"])
+def test_paper_text_cannot_become_a_spreadsheet_formula(fmt, value):
+    text = render_results(
+        [{"pmid": "1", "title": value, "fields": {"condition": {"value": value}}}], fmt
+    )
+    (row,) = csv.DictReader(io.StringIO(text))
+    assert row["Title"] == "'" + value
+    assert row["Condition"] == "'" + value
+
+
+def test_retrieval_csv_escapes_formulas():
+    text = render_retrieval([{"pmid": "1", "title": "=1+1", "authors": ["@a"]}], "csv")
+    (row,) = csv.DictReader(io.StringIO(text))
+    assert (row["Title"], row["Authors"]) == ("'=1+1", "'@a")
+
+
+@pytest.mark.parametrize("value", ["feces", "-5", "+3.2", "", "16S", "IL-6 = high", 7])
+def test_ordinary_cells_are_not_changed(value):
+    text = render_results([{"pmid": "1", "title": value}], "curator_desk_csv")
+    (row,) = csv.DictReader(io.StringIO(text))
+    assert row["Title"] == str(value)

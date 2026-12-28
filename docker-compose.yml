@@ -36,10 +36,10 @@ services:
       LLM_TEMPERATURE: "${LLM_TEMPERATURE:-0}"
       LLM_SEED: "${LLM_SEED:-0}"
     ports:
-      # Every interface by default (as before), so the API is reachable from
-      # other machines too. BIOANALYZER_BIND_ADDRESS=127.0.0.1 in .env keeps it
-      # on this machine; the CLI only needs localhost.
-      - "${BIOANALYZER_BIND_ADDRESS:-0.0.0.0}:${BIOANALYZER_PORT:-8000}:8000"
+      # This machine only by default: API keys are optional in development, so
+      # an open port would let anyone on the network spend the LLM quota. Set
+      # BIOANALYZER_BIND_ADDRESS=0.0.0.0 in .env to reach it from elsewhere.
+      - "${BIOANALYZER_BIND_ADDRESS:-127.0.0.1}:${BIOANALYZER_PORT:-8000}:8000"
     volumes:
       - ./cache:/app/cache
       - ./logs:/app/logs

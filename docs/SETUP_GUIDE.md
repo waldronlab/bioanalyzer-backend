@@ -94,12 +94,12 @@ export EMAIL="your_email@example.com"
 
 ### Exposing the API beyond your machine
 
-The two Compose files have different defaults:
+The two Compose files differ in whether API keys are required:
 
 | | `docker-compose.yml` (development, `BioAnalyzer start`) | `docker-compose.prod.yml` (production) |
 |---|---|---|
 | API keys | optional: the API is open unless `BIOANALYZER_API_KEYS` is set | **required**: without `BIOANALYZER_API_KEYS` the API refuses to start |
-| Port 8000 published on | every interface (`0.0.0.0`) | **loopback only** (`127.0.0.1`) |
+| Port 8000 published on | loopback only (`127.0.0.1`) | loopback only (`127.0.0.1`) |
 | Redis | not published on the host | not published on the host |
 
 Both port bindings can be changed with `BIOANALYZER_BIND_ADDRESS` and
@@ -216,7 +216,7 @@ Set it to the address the proxy's requests come from:
 The API itself listens on `0.0.0.0:8000` inside its container. That is what
 lets Docker's port forwarding and other containers on `bioanalyzer-net`
 reach it. What limits exposure is the host-side port binding
-(`127.0.0.1:8000` in production), not the address inside the container.
+(`127.0.0.1:8000` by default), not the address inside the container.
 
 A minimal nginx site (HTTPS settings omitted):
 
@@ -254,8 +254,7 @@ to allow others.
 ### Docker Configuration
 
 The system uses these Docker settings:
-- **Port**: 8000 (all interfaces in `docker-compose.yml`, loopback only in
-  `docker-compose.prod.yml`; see above)
+- **Port**: 8000 (loopback only by default; see above)
 - **Volumes**: cache, logs, results directories
 - **Health Check**: Every 30 seconds
 - **Restart Policy**: unless-stopped

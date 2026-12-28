@@ -1,11 +1,6 @@
 """Characterization tests for GeminiQA.parse_enhanced_analysis().
 
-GeminiQA.__init__ calls genai.configure()/genai.list_models() (a real
-network call to Google, swallowed by a try/except in the constructor but
-still attempted). Tests monkeypatch those before constructing an instance,
-mirroring the requests.get monkeypatch pattern in tests/test_cli_health.py.
-parse_enhanced_analysis() itself never references `self`, so this is purely
-about avoiding the network call at construction time.
+Tests monkeypatch genai.configure() before constructing an instance.
 """
 
 import pytest
@@ -17,7 +12,6 @@ from app.models.gemini_qa import GeminiQA
 @pytest.fixture
 def qa(monkeypatch):
     monkeypatch.setattr(genai, "configure", lambda **kwargs: None)
-    monkeypatch.setattr(genai, "list_models", lambda: [])
     return GeminiQA(api_key="fake-key-for-tests")
 
 
@@ -211,3 +205,12 @@ def test_exception_during_parsing_returns_error_dict(qa, monkeypatch):
     assert "Error parsing analysis" in result["explanation"]
     assert result["confidence"] == 0.0
     assert result["factor_based_score"] == 0.0
+
+
+def test_constructor_makes_no_network_call(monkeypatch):
+    """It runs on the event loop, so a slow Google endpoint froze the server."""
+    called = []
+    monkeypatch.setattr(genai, "configure", lambda **kwargs: None)
+    monkeypatch.setattr(genai, "list_models", lambda *a, **k: called.append(1))
+    GeminiQA(api_key="fake-key-for-tests")
+    assert called == []

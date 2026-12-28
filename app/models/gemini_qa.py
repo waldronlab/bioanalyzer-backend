@@ -65,14 +65,6 @@ class GeminiQA:
             )
         genai.configure(api_key=self.api_key)
 
-        try:
-            available_models = [
-                m.name for m in genai.list_models() if "gemini" in m.name.lower()
-            ]
-            logger.info(f"Available Gemini models: {available_models}")
-        except Exception as e:
-            logger.warning("Could not list models: %s", mask_exception_message(e))
-
     def estimate_confidence(self, key_findings):
         return _estimate_confidence(key_findings)
 

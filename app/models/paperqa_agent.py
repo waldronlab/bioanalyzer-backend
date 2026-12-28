@@ -63,6 +63,10 @@ class PaperQAAgent:
             paper_directory=str(self.paper_directory),
             embedding="gemini/text-embedding-004" if self.api_key else None,
         )
+        # Settings.paper_directory is not what the agent indexes. Left alone,
+        # agent.index.paper_directory is the process's working directory, and
+        # the agent sends every text file under it to the embedding/LLM APIs.
+        self.settings.agent.index.paper_directory = str(self.paper_directory)
 
         # Set API key in environment for litellm
         if self.api_key:

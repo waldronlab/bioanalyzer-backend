@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional
 import app.services.bugsigdb_analyzer as _pkg
 from app.utils.credential_masking import mask_exception_message
 from app.utils.config import ANALYSIS_TIMEOUT, CACHE_VALIDITY_HOURS, INCLUDE_INDEX_TERMS
+from app.utils.llm_response import is_llm_error_response, is_llm_timeout_response
 
 from . import cache_policy
 from .condition_disambiguation import disambiguate_condition
@@ -103,7 +104,25 @@ async def _extract_payload_with_retry(
                 mask_exception_message(e),
             )
 
-        payload = _parse_json_object((response or {}).get("text", "") or "")
+        # chat() reports its own (shorter) timeout as a response, not as an
+        # exception. Same rule as above: don't wait and pay a second time.
+        if is_llm_timeout_response(response):
+            logger.warning(
+                "LLM provider timed out for PMID %s (attempt %d/%d)",
+                pmid,
+                attempt,
+                _LLM_ATTEMPTS,
+            )
+            return {}
+
+        # Check for an error reply before parsing: its text can embed the
+        # provider's JSON error body, which would otherwise be accepted as an
+        # answer with every field missing, and cached.
+        payload = (
+            {}
+            if is_llm_error_response(response)
+            else _parse_json_object(response["text"])
+        )
         if payload:
             payload["_source"] = SOURCE_LLM
             return payload

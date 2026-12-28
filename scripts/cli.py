@@ -361,7 +361,8 @@ class BioAnalyzerCLI:
             "-w",
             "/app",
             "-p",
-            f"{port}:8501",
+            # This machine only: the table has no login.
+            f"127.0.0.1:{port}:8501",
             *self._collect_env_flags(),
             self.image_name,
             "streamlit",

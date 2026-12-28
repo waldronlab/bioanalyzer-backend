@@ -16,6 +16,10 @@ on:
       - ".gitignore"
       - "renovate.json"
 
+# These jobs install third-party packages; none of them needs to write.
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

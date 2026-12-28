@@ -38,10 +38,12 @@ def test_production_compose_runs_in_production_mode():
     assert "ENVIRONMENT=production" in env  # -> API keys required by default
 
 
-def test_development_api_port_keeps_its_old_default_but_is_configurable():
+def test_development_api_port_defaults_to_loopback_but_is_configurable():
+    # API keys are optional in development, so the port must not be open to the
+    # network unless someone asks for it.
     ports = _app(_compose("docker-compose.yml"))["ports"]
     assert ports == [
-        "${BIOANALYZER_BIND_ADDRESS:-0.0.0.0}:${BIOANALYZER_PORT:-8000}:8000"
+        "${BIOANALYZER_BIND_ADDRESS:-127.0.0.1}:${BIOANALYZER_PORT:-8000}:8000"
     ]
 
 
@@ -221,3 +223,16 @@ def test_lock_file_pins_every_requirement():
         name = re.split(r"[<>=!~\[; ]", line, maxsplit=1)[0]
         required.append(name.lower().replace("_", "-"))
     assert [r for r in required if r not in lock] == []
+
+
+# --------------------------------------------------------------------------- #
+# .github/workflows/ci.yml
+# --------------------------------------------------------------------------- #
+
+
+def test_ci_token_is_read_only():
+    # CI installs unpinned third-party packages; without this block its token
+    # gets the repository default, which can be write.
+    ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    assert ci["permissions"] == {"contents": "read"}
+    assert not [name for name, job in ci["jobs"].items() if "permissions" in job]

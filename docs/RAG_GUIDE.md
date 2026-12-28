@@ -473,7 +473,7 @@ benchmark in this repo measuring a specific value.)
 
 #### POST `/api/v2/analyze/batch`
 
-Batch analysis with RAG.
+Batch analysis with RAG, at most 50 PMIDs per request (more returns 422).
 
 **Request Body:**
 ```json

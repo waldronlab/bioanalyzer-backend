@@ -9,8 +9,9 @@ returns a normal-looking response dict instead::
 
 Callers that only wrap the call in ``try/except`` therefore never see the
 failure and treat the error message as model output. These helpers let them
-check explicitly. The extraction path is unaffected: it parses JSON, and the
-error text never parses.
+check explicitly. Parsing the text as JSON is not a safe substitute: provider
+errors often embed a JSON body (``... GeminiException - {"error": {...}}``)
+that parses as a dict. GeminiQA.chat() reports its errors as ``[Error: ...]``.
 """
 
 from __future__ import annotations
@@ -18,12 +19,14 @@ from __future__ import annotations
 import re
 from typing import Any
 
-# The exact text prefixes LLMProviderManager.chat() puts in "text" on failure.
-_ERROR_TEXT_RE = re.compile(r"^\s*(Error: |Request timed out after \d)")
+# The exact text prefixes LLMProviderManager.chat() and GeminiQA.chat() put in
+# "text" on failure.
+_ERROR_TEXT_RE = re.compile(r"^\s*\[?(Error: |Request timed out after \d)")
+_TIMEOUT_TEXT_RE = re.compile(r"^\s*\[?(Error: )?Request timed out after \d")
 
 
 def looks_like_llm_error_text(text: Any) -> bool:
-    """True if ``text`` is the error text LLMProviderManager.chat() emits."""
+    """True if ``text`` is the error text a chat() backend emits."""
     return isinstance(text, str) and bool(_ERROR_TEXT_RE.match(text))
 
 
@@ -41,3 +44,13 @@ def is_llm_error_response(response: Any) -> bool:
     if not isinstance(text, str) or not text.strip():
         return True
     return looks_like_llm_error_text(text)
+
+
+def is_llm_timeout_response(response: Any) -> bool:
+    """True if a chat() response reports that the provider call timed out."""
+    if not isinstance(response, dict):
+        return False
+    if response.get("error") == "timeout":
+        return True
+    text = response.get("text")
+    return isinstance(text, str) and bool(_TIMEOUT_TEXT_RE.match(text))

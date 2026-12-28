@@ -5,6 +5,10 @@ Pydantic models for API requests and responses.
 from pydantic import BaseModel, Field, computed_field
 from typing import Dict, List, Optional, Union, Any
 
+# Each PMID costs paid LLM calls, and the rate limiter counts a whole batch as
+# one request, so the batch size itself has to be bounded.
+MAX_BATCH_PMIDS = 50
+
 
 class HealthResponse(BaseModel):
     """Health check response model."""
@@ -160,7 +164,7 @@ class AnalysisRequestV2(BaseModel):
 class BatchAnalysisRequestV2(BaseModel):
     """Enhanced batch analysis request with RAG support."""
 
-    pmids: List[str]
+    pmids: List[str] = Field(max_length=MAX_BATCH_PMIDS)
     rag_config: Optional[RAGConfig] = None
     use_rag: bool = True
     max_concurrent: int = 5

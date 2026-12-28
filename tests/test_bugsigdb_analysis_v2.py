@@ -166,6 +166,16 @@ class TestAnalyzePaperPostV2:
 @pytest.mark.skipif(not FASTAPI_AVAILABLE, reason="FastAPI not available")
 class TestBatchAnalysisV2:
     @patch("app.api.routers.bugsigdb_analysis_v2.analyze_paper_with_rag")
+    def test_batch_size_is_limited(self, mock_analyze, client):
+        mock_analyze.side_effect = lambda pmid, **kwargs: _mock_result(pmid)
+        pmids = [str(n) for n in range(1, 52)]
+        response = client.post("/api/v2/analyze/batch", json={"pmids": pmids})
+        assert response.status_code == 422
+        mock_analyze.assert_not_called()
+        response = client.post("/api/v2/analyze/batch", json={"pmids": pmids[:-1]})
+        assert response.status_code == 200
+
+    @patch("app.api.routers.bugsigdb_analysis_v2.analyze_paper_with_rag")
     def test_batch_returns_all_successful_results(self, mock_analyze, client):
         mock_analyze.side_effect = [
             _mock_result("111"),

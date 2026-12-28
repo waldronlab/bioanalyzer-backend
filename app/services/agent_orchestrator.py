@@ -285,6 +285,13 @@ class AgentOrchestrator:
             agent=agent_settings,
             paper_directory=paper_dir_str,
         )
+        # The agent indexes agent.index.paper_directory, which defaults to the
+        # process's working directory (not Settings.paper_directory), and would
+        # send every text file there to the embedding/LLM APIs. The study's
+        # text is passed in as Docs, so the directory to index stays empty.
+        index_source_dir = paper_dir / "papers"
+        index_source_dir.mkdir(exist_ok=True)
+        self.settings.agent.index.paper_directory = str(index_source_dir.absolute())
         logger.info(
             "AgentOrchestrator ready — model=%s dir=%s", llm_model, paper_dir_str
         )

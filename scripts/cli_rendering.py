@@ -39,6 +39,26 @@ ONTOLOGY_FIELDS = {"host_species", "body_site", "condition"}
 STATUS_ICONS = {"PRESENT": "✅", "PARTIALLY_PRESENT": "⚠️", "ABSENT": "❌"}
 
 
+# First characters that make Excel, LibreOffice and Google Sheets run a cell as
+# a formula. Titles and extracted values come from papers, so any of them could
+# hold one; csv quoting does not prevent it, a leading apostrophe does.
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def csv_safe_cell(value: Any) -> Any:
+    """*value* with a leading ``'`` if a spreadsheet would run it as a formula.
+
+    Non-strings and signed plain numbers ("-5") are returned unchanged.
+    """
+    if not isinstance(value, str) or not value.lstrip(" ").startswith(
+        _FORMULA_PREFIXES
+    ):
+        return value
+    if re.fullmatch(r"\s*[+-]?\d+(\.\d+)?\s*", value):
+        return value
+    return "'" + value
+
+
 def _field_val(fields: dict, key: str, attr: str = "value") -> str:
     return str(fields.get(key, {}).get(attr, "") or "")
 
@@ -156,7 +176,7 @@ def _render_detailed_csv(results: List[Dict[str, Any]]) -> str:
         for key in ANALYSIS_FIELDS:
             row += [_field_val(fields, key), _field_val(fields, key, "status")]
         row += [r.get("curation_summary", ""), r.get("processing_time", 0)]
-        w.writerow(row)
+        w.writerow([csv_safe_cell(v) for v in row])
     return out.getvalue()
 
 
@@ -196,40 +216,35 @@ def _render_curator_desk_csv(
             continue
         seen.add(pmid)
         fields = r.get("fields", {}) or {}
-        w.writerow(
-            {
-                "PMID": pmid,
-                "Year": _extract_year(r.get("year") or r.get("publication_date", "")),
-                "Title": r.get("title", ""),
-                "Journal": r.get("journal", ""),
-                "Host Species": _field_val(fields, "host_species"),
-                "Host Species Ontology ID": _field_ontology_id(fields, "host_species"),
-                "Host Species Ontology Candidates": _field_ontology_candidates(
-                    fields, "host_species"
-                ),
-                "Body Site": _field_val(fields, "body_site"),
-                "Body Site Ontology ID": _field_ontology_id(fields, "body_site"),
-                "Body Site Ontology Candidates": _field_ontology_candidates(
-                    fields, "body_site"
-                ),
-                "Condition": _field_val(fields, "condition"),
-                "Condition Ontology ID": _field_ontology_id(fields, "condition"),
-                "Condition Ontology Candidates": _field_ontology_candidates(
-                    fields, "condition"
-                ),
-                "Sample Size": _field_val(fields, "sample_size"),
-                "Sequencing Type": _field_val(fields, "sequencing_type"),
-                "Differential Abundance": _bool_yes_no(
-                    r.get("has_differential_abundance")
-                ),
-                "In bsgdb": _bool_yes_no(r.get("in_bugsigdb")),
-                "Host Species Mapping Tier": _field_mapping_tier(
-                    fields, "host_species"
-                ),
-                "Body Site Mapping Tier": _field_mapping_tier(fields, "body_site"),
-                "Condition Mapping Tier": _field_mapping_tier(fields, "condition"),
-            }
-        )
+        cells = {
+            "PMID": pmid,
+            "Year": _extract_year(r.get("year") or r.get("publication_date", "")),
+            "Title": r.get("title", ""),
+            "Journal": r.get("journal", ""),
+            "Host Species": _field_val(fields, "host_species"),
+            "Host Species Ontology ID": _field_ontology_id(fields, "host_species"),
+            "Host Species Ontology Candidates": _field_ontology_candidates(
+                fields, "host_species"
+            ),
+            "Body Site": _field_val(fields, "body_site"),
+            "Body Site Ontology ID": _field_ontology_id(fields, "body_site"),
+            "Body Site Ontology Candidates": _field_ontology_candidates(
+                fields, "body_site"
+            ),
+            "Condition": _field_val(fields, "condition"),
+            "Condition Ontology ID": _field_ontology_id(fields, "condition"),
+            "Condition Ontology Candidates": _field_ontology_candidates(
+                fields, "condition"
+            ),
+            "Sample Size": _field_val(fields, "sample_size"),
+            "Sequencing Type": _field_val(fields, "sequencing_type"),
+            "Differential Abundance": _bool_yes_no(r.get("has_differential_abundance")),
+            "In bsgdb": _bool_yes_no(r.get("in_bugsigdb")),
+            "Host Species Mapping Tier": _field_mapping_tier(fields, "host_species"),
+            "Body Site Mapping Tier": _field_mapping_tier(fields, "body_site"),
+            "Condition Mapping Tier": _field_mapping_tier(fields, "condition"),
+        }
+        w.writerow({column: csv_safe_cell(v) for column, v in cells.items()})
     return out.getvalue()
 
 
@@ -331,17 +346,16 @@ def _render_retrieval_csv(results: List[Dict[str, Any]]) -> str:
         ]
     )
     for r in results:
-        w.writerow(
-            [
-                r.get("pmid", ""),
-                r.get("title", ""),
-                r.get("journal", ""),
-                "; ".join(r.get("authors", [])),
-                r.get("publication_date", ""),
-                "Yes" if r.get("has_full_text") else "No",
-                len(r.get("abstract", "")),
-                len(r.get("full_text", "")),
-                r.get("error", ""),
-            ]
-        )
+        cells = [
+            r.get("pmid", ""),
+            r.get("title", ""),
+            r.get("journal", ""),
+            "; ".join(r.get("authors", [])),
+            r.get("publication_date", ""),
+            "Yes" if r.get("has_full_text") else "No",
+            len(r.get("abstract", "")),
+            len(r.get("full_text", "")),
+            r.get("error", ""),
+        ]
+        w.writerow([csv_safe_cell(v) for v in cells])
     return out.getvalue()
