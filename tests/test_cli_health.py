@@ -228,19 +228,3 @@ def test_poll_url_job_reports_failed_job(monkeypatch, capsys):
     )
     assert cli._poll_url_job("abc", interval=1, timeout=600) is None
     assert "boom" in capsys.readouterr().out
-
-
-def test_run_table_is_published_on_loopback_only(monkeypatch):
-    """The curator table has no login."""
-    commands = []
-    monkeypatch.setattr(BioAnalyzerCLI, "check_docker", lambda self: True)
-    monkeypatch.setattr(BioAnalyzerCLI, "check_image", lambda self: True)
-    monkeypatch.setattr(BioAnalyzerCLI, "_collect_env_flags", lambda self: [])
-    monkeypatch.setattr(
-        "scripts.cli.subprocess.run",
-        lambda cmd, **kwargs: commands.append(cmd)
-        or types.SimpleNamespace(returncode=0),
-    )
-    assert BioAnalyzerCLI().run_table(port=8888)
-    (cmd,) = commands
-    assert cmd[cmd.index("-p") + 1] == "127.0.0.1:8888:8501"

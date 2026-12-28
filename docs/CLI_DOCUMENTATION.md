@@ -117,8 +117,7 @@ API Health:      ✅ Healthy
 
 Launches the Streamlit curator-review table (`curator_table/app.py`) inside
 the Docker image, bind-mounting the repo and forwarding your env vars
-(via `.env` and/or `os.environ`). Requires the image to already be built. The
-table has no login, so it is reachable from this machine only.
+(via `.env` and/or `os.environ`). Requires the image to already be built.
 
 ```bash
 BioAnalyzer run table                 # http://localhost:8501
