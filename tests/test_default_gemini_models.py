@@ -123,6 +123,12 @@ class Requests(list):
 def gemini_api(monkeypatch):
     """Requests LiteLLM sends to Gemini, as (path, JSON body). The reply names
     the model in ``requests.answered_by``."""
+    litellm = pytest.importorskip("litellm")
+    try:
+        litellm.Message(content="x")
+    except Exception as e:
+        # litellm 1.97.0 on Python 3.10: no real call can succeed there.
+        pytest.skip(f"this litellm cannot build a reply: {type(e).__name__}")
     requests = Requests()
 
     class Handler(BaseHTTPRequestHandler):
