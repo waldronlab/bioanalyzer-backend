@@ -1,0 +1,7 @@
+PMID,level,curated,predicted,predicted_tags
+30007242,category,"diet (EFO:0009372, response to ketogenic diet)",drug or treatment; neurological or psychiatric; study design or method,refractory epilepsy||neurological or psychiatric; ketogenic diet therapy||drug or treatment; clinical efficacy||study design or method
+36539569,category,"digestive disease (MONDO:0005649, appendicitis)",drug or treatment,appendectomy||drug or treatment
+37750731,category,"host characteristic (EFO:0009592, social interaction measurement); study design or method (EFO:0000689, sampling time)",environment or lifestyle,yearly environmental changes||environment or lifestyle; social interactions||environment or lifestyle
+38113233,category,"digestive disease (MONDO:0002269, gastroenteritis)",host characteristic,Gurkhas||host characteristic; soldiers of British origin||host characteristic
+38798019,category,"drug or treatment (EFO:0020001, drug resistance)",host characteristic,Bifidobacterium genus abundance||host characteristic
+38942886,category,"drug or treatment (EFO:0003961, hormone replacement therapy)",other disease; study design or method,different ovary responses to controlled ovarian stimulation||other disease; follicle-to-oocyte index (FOI) < 0.5||study design or method; FOI ≥ 0.5||study design or method

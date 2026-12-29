@@ -1,0 +1,13 @@
+PMID,level,curated,predicted,predicted_tags
+23153041,region,"skin (UBERON:0002097, skin of body)",other,outer epithelium|UBERON:0007376|other
+22730468,category,"digestive disease (MONDO:0005052, irritable bowel syndrome)",,
+23153041,category,"immune or allergic disease (MONDO:0005083, psoriasis)",,skin barrier disruption||
+23459324,category,"metabolic disease (MONDO:0011122, obesity)",host characteristic,Body mass index|EFO:0004340|host characteristic
+25057045,category,"drug or treatment (EFO:0010123, response to antiviral drug)",infection,HIV infection|MONDO:0005109|infection
+26069274,category,"digestive disease (HP:0031685, abnormal stool composition)",host characteristic,stool consistency||host characteristic
+26606973,category,"infection (MONDO:0005366, chronic hepatitis b virus infection)",digestive disease,hepatitis|MONDO:0002251|digestive disease
+28683818,category,"drug or treatment (EFO:0007918, response to anti-tuberculosis drug)",infection,Tuberculosis|MONDO:0018076|infection; anti-tuberculosis therapy||infection
+30154758,category,"pregnancy, birth or early life (EFO:0002950, XCO:0000415, maternal milk, pregnancy)",,litter performance||
+30257444,category,"metabolic disease (MONDO:0011122, obesity)",host characteristic,Metabolic process|GO:0008152|host characteristic
+30541450,category,"metabolic disease (MONDO:0011122, obesity)",diet; environment or lifestyle,Physical activity|EFO:0003940|environment or lifestyle; dietary fiber intake measurement|EFO:0020088|diet
+30551387,category,"host characteristic (EFO:0007637, traditional chinese medicine type)",digestive disease; drug or treatment,Chronic constipation|HP:0012450|digestive disease; Zengye decoction treatment||drug or treatment

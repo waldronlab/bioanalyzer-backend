@@ -1,0 +1,22 @@
+level,key,support,returned,true_pos,recall,precision
+region,gut,72,71,71,0.986,1.000
+region,mouth,12,11,11,0.917,1.000
+region,airway,6,6,6,1.000,1.000
+region,urogenital,5,6,5,1.000,0.833
+region,skin,4,4,4,1.000,1.000
+region,breast,1,2,0,0.000,0.000
+region,eye,1,1,1,1.000,1.000
+region,other,1,7,1,1.000,0.143
+category,immune or allergic disease,15,13,12,0.800,0.923
+category,cancer,14,13,13,0.929,1.000
+category,infection,13,16,11,0.846,0.688
+category,metabolic disease,11,10,9,0.818,0.900
+category,digestive disease,9,11,6,0.667,0.545
+category,drug or treatment,8,25,6,0.750,0.240
+category,neurological or psychiatric,8,9,8,1.000,0.889
+category,"pregnancy, birth or early life",8,9,8,1.000,0.889
+category,environment or lifestyle,7,8,6,0.857,0.750
+category,host characteristic,6,9,4,0.667,0.444
+category,other disease,6,10,6,1.000,0.600
+category,diet,4,5,4,1.000,0.800
+category,study design or method,2,3,1,0.500,0.333
