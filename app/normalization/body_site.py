@@ -6,6 +6,7 @@ from typing import Dict, Optional, Tuple
 
 from app.normalization.local_lookup import local_lookup
 from app.normalization.ols import ols_search
+from app.normalization.text import normalize_lookup_text
 from app.normalization.types import (
     LookupMatcher,
     NormalizedTerm,
@@ -29,7 +30,11 @@ BODY_SITE_LOOKUP: Dict[str, Tuple[str, str]] = {
     "intestinal biopsy": ("intestine", "UBERON:0000160"),
     "intestinal tissue": ("intestine", "UBERON:0000160"),
     "intestinal biopsies": ("intestine", "UBERON:0000160"),
-    "gut": ("feces", "UBERON:0001988"),
+    # "gut" names the digestive tract (an exact UBERON synonym of
+    # UBERON:0001555, a value BugSigDB itself curates), not a specimen: it
+    # used to map to feces, which turned every gut-tissue study into a stool
+    # study. Searching the "gut" region still finds both.
+    "gut": ("digestive tract", "UBERON:0001555"),
     "intestine": ("feces", "UBERON:0001988"),
     "intestinal": ("feces", "UBERON:0001988"),
     "colon": ("colon", "UBERON:0001155"),
@@ -38,10 +43,14 @@ BODY_SITE_LOOKUP: Dict[str, Tuple[str, str]] = {
     "rectum": ("rectum", "UBERON:0001052"),
     "saliva": ("saliva", "UBERON:0001836"),
     "salivary": ("saliva", "UBERON:0001836"),
-    "oral": ("saliva", "UBERON:0001836"),
-    "mouth": ("saliva", "UBERON:0001836"),
-    "dental": ("saliva", "UBERON:0001836"),
-    "oral cavity": ("oral cavity", "UBERON:0000167"),
+    # "oral", "mouth" and "dental" are sites, not saliva: they used to map to
+    # saliva (UBERON:0001836), which mislabelled dental plaque, tongue and
+    # mucosa studies. "oral"/"mouth" now name their own UBERON terms (both
+    # BugSigDB values); "dental" has no key, so "dental plaque" and
+    # "subgingival dental plaque" resolve to their own terms via the local
+    # UBERON store.
+    "oral": ("oral cavity", "UBERON:0000167"),
+    "mouth": ("mouth", "UBERON:0000165"),
     "tongue": ("tongue", "UBERON:0001723"),
     "buccal": ("cheek", "UBERON:0001567"),
     "vagina": ("vagina", "UBERON:0000996"),
@@ -80,9 +89,9 @@ def _resolve_structure_override(
     UBERON term that the shorter, more generic key steamrolled - e.g.
     "Ascending colon" contains "colon" (-> generic UBERON:0001155) but is
     itself a real, different, more specific UBERON term
-    (`UBERON:0001156`); "Dental plaque" contains "dental" (-> saliva) but
-    is itself a real, different UBERON term (`UBERON:0016482`), not a kind
-    of saliva.
+    (`UBERON:0001156`); "Mucosa of oral region" contains "oral" (-> oral
+    cavity) but is itself a real, more specific UBERON term
+    (`UBERON:0003343`).
 
     Deliberately keyed off `local_lookup()` against the *complete* local
     UBERON store (thousands of real terms/synonyms) rather than hand-adding
@@ -149,7 +158,9 @@ def _resolve_structure_override(
     it's whether the *fuller, more specific* text resolves to a
     *different, well-evidenced* real term than the shorter key alone does,
     which the two guards above already establish on their own."""
-    local_hit = local_lookup(normalize_spelling(raw_text.strip()), ("uberon",))
+    local_hit = local_lookup(
+        normalize_spelling(normalize_lookup_text(raw_text)), ("uberon",)
+    )
     if local_hit is None or not local_hit.ontology_id:
         return None
     if local_hit.mapping_confidence < _OVERRIDE_CONFIDENCE_FLOOR:
@@ -164,7 +175,10 @@ def normalize_body_site(raw_text: str) -> NormalizedTerm:
     if is_null_like(raw_text):
         return NormalizedTerm.absent()
 
-    lowered = normalize_spelling(raw_text.lower())
+    # Lowercase, collapse whitespace, strip edge punctuation and fold simple
+    # plurals ("mesenteric lymph nodes" -> "mesenteric lymph node") so the
+    # dictionary, local store and OLS all see the singular form.
+    lowered = normalize_spelling(normalize_lookup_text(raw_text))
     matched = _MATCHER.match_all(lowered)
 
     if len(matched) == 1:
@@ -183,13 +197,11 @@ def normalize_body_site(raw_text: str) -> NormalizedTerm:
             label, uberon_id, "PARTIALLY_PRESENT", 0.9, candidates=candidates
         )
 
-    local_hit = local_lookup(normalize_spelling(raw_text.strip()), ("uberon",))
+    local_hit = local_lookup(lowered, ("uberon",))
     if local_hit:
         return local_hit
 
-    hit = ols_search(
-        normalize_spelling(raw_text.strip()), "uberon", "UBERON", mapping_confidence=0.9
-    )
+    hit = ols_search(lowered, "uberon", "UBERON", mapping_confidence=0.9)
     if hit:
         label, uberon_id, conf = hit
         return NormalizedTerm(label, uberon_id, "PRESENT", conf)
